@@ -50,6 +50,13 @@ function ensureTodayState(todayStr) {
       lastPatternScanAt: 0,
       lastError: null
     };
+  } else {
+    // Normalize any missing maps so reads like state.snapshots[selectedIndexKey] never crash.
+    state.ranges12Pm = state.ranges12Pm || {};
+    state.detectorStates = state.detectorStates || {};
+    state.snapshots = state.snapshots || {};
+    state.patternsBySymbol = state.patternsBySymbol || {};
+    state.alerts = Array.isArray(state.alerts) ? state.alerts : [];
   }
 }
 

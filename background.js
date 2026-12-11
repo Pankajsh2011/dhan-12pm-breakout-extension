@@ -10,11 +10,7 @@ async function getConfig() {
   return { ...DEFAULT_CONFIG, ...(config || {}) };
 }
 
-async function getRadarState(todayStr) {
-  const { radarState } = await chrome.storage.local.get('radarState');
-  if (radarState && radarState.dateStr === todayStr) {
-    return radarState;
-  }
+function emptyRadarState(todayStr) {
   return {
     dateStr: todayStr,
     ranges12Pm: {},
@@ -26,6 +22,26 @@ async function getRadarState(todayStr) {
     lastPatternScanAt: 0,
     lastError: null
   };
+}
+
+async function getRadarState(todayStr) {
+  const { radarState } = await chrome.storage.local.get('radarState');
+  if (radarState && radarState.dateStr === todayStr) {
+    // Normalize: states saved by older versions / cloud may miss some maps.
+    // Reading state.snapshots[selectedIndexKey] on a missing snapshots object
+    // was the crash: "Cannot read properties of undefined (reading 'NIFTY')".
+    const base = emptyRadarState(todayStr);
+    return {
+      ...base,
+      ...radarState,
+      ranges12Pm: radarState.ranges12Pm || {},
+      detectorStates: radarState.detectorStates || {},
+      snapshots: radarState.snapshots || {},
+      patternsBySymbol: radarState.patternsBySymbol || {},
+      alerts: Array.isArray(radarState.alerts) ? radarState.alerts : []
+    };
+  }
+  return emptyRadarState(todayStr);
 }
 
 function getAllTrackedStocks(config) {
