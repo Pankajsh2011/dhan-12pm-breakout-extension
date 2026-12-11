@@ -1,0 +1,361 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { INDICES, DEFAULT_MOMENTUM_STOCKS, DEFAULT_CONFIG } from '../instruments.js';
+import { fetchMarketOhlc, fetchIntradayCandles, getIstTimeInfo } from '../dhanApi.js';
+import { evaluateInstrumentSignal } from '../detector.js';
+import { detectAllPatterns } from '../patterns.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const CONFIG_FILE = path.join(__dirname, 'cloud-config.json');
+const PORT = Number(process.env.PORT || 8787);
+
+let config = {
+  ...DEFAULT_CONFIG,
+  deskKey: process.env.DESK_KEY || DEFAULT_CONFIG.deskKey,
+  clientId: process.env.DHAN_CLIENT_ID || '',
+  accessToken: process.env.DHAN_ACCESS_TOKEN || ''
+};
+
+try {
+  if (fs.existsSync(CONFIG_FILE)) {
+    const saved = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+    config = { ...config, ...saved };
+  }
+} catch (_) {}
+
+let state = {
+  dateStr: getIstTimeInfo().dateStr,
+  ranges12Pm: {},
+  detectorStates: {},
+  snapshots: {},
+  patternsBySymbol: {},
+  alerts: [],
+  lastScanAt: 0,
+  lastPatternScanAt: 0,
+  lastError: null
+};
+
+function ensureTodayState(todayStr) {
+  if (state.dateStr !== todayStr) {
+    state = {
+      dateStr: todayStr,
+      ranges12Pm: {},
+      detectorStates: {},
+      snapshots: {},
+      patternsBySymbol: {},
+      alerts: [],
+      lastScanAt: 0,
+      lastPatternScanAt: 0,
+      lastError: null
+    };
+  }
+}
+
+function getAllTrackedStocks() {
+  const custom = Array.isArray(config.customStocks) ? config.customStocks : [];
+  const merged = [...DEFAULT_MOMENTUM_STOCKS];
+  for (const c of custom) {
+    if (c && c.securityId && c.symbol && !merged.some((m) => Number(m.securityId) === Number(c.securityId))) {
+      merged.push({ ...c, exchangeSegment: 'NSE_EQ', indexGroup: c.indexGroup || 'ALL' });
+    }
+  }
+  return merged;
+}
+
+async function runCloudScan(forcePatterns = false) {
+  const ist = getIstTimeInfo();
+  ensureTodayState(ist.dateStr);
+
+  if (!config.accessToken || !config.accessToken.trim()) {
+    state.lastError = 'Waiting for Dhan 24h Access Token via Extension Settings -> Push Token to Cloud.';
+    return;
+  }
+
+  const stocks = getAllTrackedStocks();
+  const idxIds = INDICES.map((i) => i.securityId);
+  const eqIds = stocks.map((s) => s.securityId);
+
+  try {
+    const feed = await fetchMarketOhlc({
+      clientId: config.clientId,
+      accessToken: config.accessToken,
+      idxIds,
+      eqIds
+    });
+
+    const idxFeed = feed.IDX_I || {};
+    const eqFeed = feed.NSE_EQ || {};
+    const newAlerts = [];
+    const now = Date.now();
+    const shouldScanPatterns = forcePatterns || (now - (state.lastPatternScanAt || 0) >= 60 * 1000);
+    const interval = config.patternInterval || '5';
+
+    for (const idx of INDICES) {
+      const item = idxFeed[String(idx.securityId)];
+      if (!item) continue;
+      const ltp = Number(item.last_price);
+      const ohlc = item.ohlc || {};
+      const key = idx.key;
+      let range = state.ranges12Pm[key];
+
+      if ((ist.isAfter12Pm && (!range || !range.lockedAt12Pm)) || (shouldScanPatterns && key === config.selectedIndexKey)) {
+        try {
+          const intra = await fetchIntradayCandles({
+            clientId: config.clientId,
+            accessToken: config.accessToken,
+            securityId: idx.securityId,
+            exchangeSegment: idx.exchangeSegment,
+            instrument: idx.instrument,
+            interval,
+            dateStr: ist.dateStr
+          });
+          if (ist.isAfter12Pm && intra.range12) {
+            range = { ...intra.range12, lockedAt12Pm: true, source: 'INTRADAY_12PM' };
+            state.ranges12Pm[key] = range;
+          }
+          if (intra.candles?.length >= 12) {
+            const pats = detectAllPatterns(intra.candles);
+            state.patternsBySymbol[key] = pats;
+            for (const p of pats) {
+              const pKey = `${key}-PAT-${p.code}`;
+              const lastPatAt = state.detectorStates[pKey]?.lastAlertAt || 0;
+              if (now - lastPatAt >= (config.cooldownMinutes || 5) * 60 * 1000) {
+                state.detectorStates[pKey] = { lastAlertAt: now };
+                newAlerts.push({
+                  id: `${pKey}-${now}`,
+                  symbol: key,
+                  name: idx.name,
+                  type: 'INDEX',
+                  signal: p.code,
+                  signalLabel: p.label,
+                  detail: p.detail,
+                  bias: p.bias,
+                  ltp,
+                  high12: range?.high12 || ohlc.high,
+                  low12: range?.low12 || ohlc.low,
+                  changePct: ohlc.close ? ((ltp - ohlc.close) / ohlc.close) * 100 : 0,
+                  timestamp: now
+                });
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (ist.isBefore12Pm) {
+        range = {
+          high12: range?.high12 ? Math.max(range.high12, Number(ohlc.high || ltp)) : Number(ohlc.high || ltp),
+          low12: range?.low12 ? Math.min(range.low12, Number(ohlc.low || ltp)) : Number(ohlc.low || ltp),
+          lockedAt12Pm: false,
+          source: 'LIVE_PRE_12PM'
+        };
+        state.ranges12Pm[key] = range;
+      } else if (!range) {
+        range = { high12: Number(ohlc.high || ltp), low12: Number(ohlc.low || ltp), lockedAt12Pm: true, source: 'OHLC_FALLBACK' };
+        state.ranges12Pm[key] = range;
+      }
+
+      const result = evaluateInstrumentSignal({
+        symbol: key,
+        name: idx.name,
+        type: 'INDEX',
+        indexGroup: key,
+        selectedIndexKey: config.selectedIndexKey,
+        ltp,
+        ohlc,
+        high12: range?.high12,
+        low12: range?.low12,
+        prevState: state.detectorStates[key],
+        config
+      });
+      result.patterns = state.patternsBySymbol[key] || [];
+      state.detectorStates[key] = result.nextState;
+      state.snapshots[key] = result;
+      if (result.newAlert) newAlerts.push(result.newAlert);
+    }
+
+    const indexBias = state.snapshots[config.selectedIndexKey]?.bias || 'NEUTRAL';
+    const stockRows = [];
+
+    for (const st of stocks) {
+      const item = eqFeed[String(st.securityId)];
+      if (!item) continue;
+      const ltp = Number(item.last_price);
+      const ohlc = item.ohlc || {};
+      const key = st.symbol;
+      let range = state.ranges12Pm[key];
+
+      if (ist.isBefore12Pm) {
+        range = {
+          high12: range?.high12 ? Math.max(range.high12, Number(ohlc.high || ltp)) : Number(ohlc.high || ltp),
+          low12: range?.low12 ? Math.min(range.low12, Number(ohlc.low || ltp)) : Number(ohlc.low || ltp),
+          lockedAt12Pm: false,
+          source: 'LIVE_PRE_12PM'
+        };
+        state.ranges12Pm[key] = range;
+      } else if (!range || !range.lockedAt12Pm) {
+        range = { high12: Number(ohlc.high || ltp), low12: Number(ohlc.low || ltp), lockedAt12Pm: true, source: 'OHLC_SNAPSHOT' };
+        state.ranges12Pm[key] = range;
+      }
+
+      const result = evaluateInstrumentSignal({
+        symbol: key,
+        name: st.name,
+        type: 'STOCK',
+        indexGroup: st.indexGroup,
+        selectedIndexKey: config.selectedIndexKey,
+        ltp,
+        ohlc,
+        high12: range?.high12,
+        low12: range?.low12,
+        prevState: state.detectorStates[key],
+        config
+      });
+      result.indexAlignedSignal =
+        (indexBias === 'BULLISH' && result.bias === 'BULLISH') ||
+        (indexBias === 'BEARISH' && result.bias === 'BEARISH');
+      result.patterns = state.patternsBySymbol[key] || [];
+      state.detectorStates[key] = result.nextState;
+      state.snapshots[key] = result;
+      stockRows.push({ st, result, ltp });
+      if (result.newAlert) {
+        result.newAlert.indexAlignedSignal = result.indexAlignedSignal;
+        newAlerts.push(result.newAlert);
+      }
+    }
+
+    if (shouldScanPatterns) {
+      const top6 = [...stockRows]
+        .sort((a, b) => Math.abs(b.result.changePct || 0) - Math.abs(a.result.changePct || 0))
+        .slice(0, 6);
+      for (const { st, result, ltp } of top6) {
+        try {
+          const intra = await fetchIntradayCandles({
+            clientId: config.clientId,
+            accessToken: config.accessToken,
+            securityId: st.securityId,
+            exchangeSegment: 'NSE_EQ',
+            instrument: 'EQUITY',
+            interval,
+            dateStr: ist.dateStr
+          });
+          if (ist.isAfter12Pm && intra.range12) {
+            state.ranges12Pm[st.symbol] = { ...intra.range12, lockedAt12Pm: true, source: 'INTRADAY_12PM' };
+            result.high12 = intra.range12.high12;
+            result.low12 = intra.range12.low12;
+          }
+          if (intra.candles?.length >= 12) {
+            const pats = detectAllPatterns(intra.candles);
+            state.patternsBySymbol[st.symbol] = pats;
+            result.patterns = pats;
+            for (const p of pats) {
+              const pKey = `${st.symbol}-PAT-${p.code}`;
+              const lastPatAt = state.detectorStates[pKey]?.lastAlertAt || 0;
+              if (now - lastPatAt >= (config.cooldownMinutes || 5) * 60 * 1000) {
+                state.detectorStates[pKey] = { lastAlertAt: now };
+                newAlerts.push({
+                  id: `${pKey}-${now}`,
+                  symbol: st.symbol,
+                  name: st.name,
+                  type: 'STOCK',
+                  indexGroup: st.indexGroup,
+                  signal: p.code,
+                  signalLabel: p.label,
+                  detail: p.detail,
+                  bias: p.bias,
+                  ltp,
+                  high12: result.high12,
+                  low12: result.low12,
+                  changePct: result.changePct,
+                  indexAlignedSignal:
+                    (indexBias === 'BULLISH' && p.bias === 'BULLISH') ||
+                    (indexBias === 'BEARISH' && p.bias === 'BEARISH'),
+                  timestamp: now
+                });
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      state.lastPatternScanAt = now;
+    }
+
+    if (newAlerts.length > 0) {
+      state.alerts = [...newAlerts, ...state.alerts].slice(0, 100);
+    }
+    state.lastScanAt = now;
+    state.lastError = null;
+  } catch (err) {
+    state.lastError = err.message;
+    state.lastScanAt = Date.now();
+  }
+}
+
+function sendJson(res, code, body) {
+  res.writeHead(code, {
+    'Content-Type': 'application/json',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'Content-Type, x-desk-key',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS'
+  });
+  res.end(JSON.stringify(body));
+}
+
+const server = http.createServer(async (req, res) => {
+  if (req.method === 'OPTIONS') return sendJson(res, 204, {});
+
+  if (req.url === '/health' && req.method === 'GET') {
+    return sendJson(res, 200, {
+      ok: true,
+      service: 'dhan-12pm-cloud-signal-server',
+      hasToken: Boolean(config.accessToken),
+      lastScanAt: state.lastScanAt,
+      lastError: state.lastError
+    });
+  }
+
+  const key = req.headers['x-desk-key'] || '';
+  if (config.deskKey && key !== config.deskKey) {
+    return sendJson(res, 401, { ok: false, error: 'Invalid Desk Key (x-desk-key)' });
+  }
+
+  if (req.url === '/api/state' && req.method === 'GET') {
+    return sendJson(res, 200, { ok: true, state });
+  }
+
+  if (req.url === '/api/config' && req.method === 'POST') {
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', async () => {
+      try {
+        const body = JSON.parse(raw || '{}');
+        config = {
+          ...config,
+          ...body,
+          tokenSavedAt: body.accessToken ? Date.now() : config.tokenSavedAt
+        };
+        try { fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2)); } catch (_) {}
+        await runCloudScan(true);
+        return sendJson(res, 200, { ok: true, state });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, error: e.message });
+      }
+    });
+    return;
+  }
+
+  return sendJson(res, 404, { ok: false, error: 'Not found' });
+});
+
+setInterval(() => {
+  const ist = getIstTimeInfo();
+  if (config.accessToken && ist.isMarketOpen) {
+    runCloudScan(false);
+  }
+}, 5000);
+
+server.listen(PORT, () => {
+  console.log(`Dhan 12PM Cloud Signal Server running on port ${PORT}`);
+});

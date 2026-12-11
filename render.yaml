@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: dhan-12pm-cloud-radar
+    runtime: node
+    plan: free
+    buildCommand: "echo Ready"
+    startCommand: "node cloud-server/server.js"
+    envVars:
+      - key: DESK_KEY
+        value: freshtokry-desk-2026

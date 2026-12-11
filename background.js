@@ -1,0 +1,422 @@
+import { INDICES, DEFAULT_MOMENTUM_STOCKS, DEFAULT_CONFIG } from './instruments.js';
+import { fetchMarketOhlc, fetchIntradayCandles, getIstTimeInfo } from './dhanApi.js';
+import { evaluateInstrumentSignal } from './detector.js';
+import { detectAllPatterns } from './patterns.js';
+
+const ALARM_NAME = 'dhan_12pm_radar_scan';
+
+async function getConfig() {
+  const { config } = await chrome.storage.local.get('config');
+  return { ...DEFAULT_CONFIG, ...(config || {}) };
+}
+
+async function getRadarState(todayStr) {
+  const { radarState } = await chrome.storage.local.get('radarState');
+  if (radarState && radarState.dateStr === todayStr) {
+    return radarState;
+  }
+  return {
+    dateStr: todayStr,
+    ranges12Pm: {},
+    detectorStates: {},
+    snapshots: {},
+    patternsBySymbol: {},
+    alerts: [],
+    lastScanAt: 0,
+    lastPatternScanAt: 0,
+    lastError: null
+  };
+}
+
+function getAllTrackedStocks(config) {
+  const custom = Array.isArray(config.customStocks) ? config.customStocks : [];
+  const merged = [...DEFAULT_MOMENTUM_STOCKS];
+  for (const c of custom) {
+    if (c && c.securityId && c.symbol && !merged.some((m) => Number(m.securityId) === Number(c.securityId))) {
+      merged.push({ ...c, exchangeSegment: 'NSE_EQ', indexGroup: c.indexGroup || 'ALL' });
+    }
+  }
+  return merged;
+}
+
+async function fetchCloudState(config) {
+  const base = (config.cloudUrl || '').trim().replace(/\/+$/, '');
+  if (!base) throw new Error('Cloud Relay URL is empty. Set it in Settings.');
+  const res = await fetch(`${base}/api/state`, {
+    headers: { 'x-desk-key': (config.deskKey || '').trim() }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    throw new Error(json.error || `Cloud Server Error (${res.status})`);
+  }
+  return json.state;
+}
+
+async function runMarketScan({ forceIntradayBackfill = false, scanPatterns = false } = {}) {
+  const ist = getIstTimeInfo();
+  const config = await getConfig();
+
+  // CLOUD RELAY MODE: Any computer on any network fetches live signals from central server
+  if (config.mode === 'CLOUD') {
+    const prevState = await getRadarState(ist.dateStr);
+    try {
+      const cloudState = await fetchCloudState(config);
+      const prevIds = new Set((prevState.alerts || []).map((a) => a.id));
+      const incomingAlerts = (cloudState.alerts || []).filter((a) => !prevIds.has(a.id));
+
+      if (incomingAlerts.length > 0 && config.notificationsEnabled) {
+        for (const alert of incomingAlerts.slice(0, 3)) {
+          chrome.notifications.create(alert.id, {
+            type: 'basic',
+            iconUrl: 'icons/icon128.png',
+            title: `[CLOUD] ${alert.symbol}: ${alert.signalLabel}`,
+            message: `LTP: ₹${Number(alert.ltp || 0).toFixed(2)} | ${alert.detail || `12PM H: ${Number(alert.high12 || 0).toFixed(2)} / L: ${Number(alert.low12 || 0).toFixed(2)}`}`
+          });
+        }
+      }
+
+      if ((cloudState.alerts || []).length > 0) {
+        chrome.action.setBadgeText({ text: String(cloudState.alerts.length) });
+        chrome.action.setBadgeBackgroundColor({
+          color: cloudState.alerts[0].bias === 'BULLISH' ? '#10B981' : '#EF4444'
+        });
+      }
+
+      await chrome.storage.local.set({ radarState: cloudState });
+      return cloudState;
+    } catch (err) {
+      prevState.lastError = `Cloud Sync: ${err.message}`;
+      prevState.lastScanAt = Date.now();
+      await chrome.storage.local.set({ radarState: prevState });
+      return prevState;
+    }
+  }
+
+  // LOCAL DIRECT DHAN API MODE
+  const state = await getRadarState(ist.dateStr);
+
+  if (!config.accessToken || !config.accessToken.trim()) {
+    state.lastError = 'Dhan 24h Access Token not set. Open Settings tab to paste your token or switch to Cloud Sync.';
+    await chrome.storage.local.set({ radarState: state });
+    return state;
+  }
+
+  const stocks = getAllTrackedStocks(config);
+  const idxIds = INDICES.map((i) => i.securityId);
+  const eqIds = stocks.map((s) => s.securityId);
+
+  try {
+    const feed = await fetchMarketOhlc({
+      clientId: config.clientId,
+      accessToken: config.accessToken,
+      idxIds,
+      eqIds
+    });
+
+    const idxFeed = feed.IDX_I || {};
+    const eqFeed = feed.NSE_EQ || {};
+    const newAlerts = [];
+    const now = Date.now();
+    const shouldScanPatterns = scanPatterns || (now - (state.lastPatternScanAt || 0) >= 60 * 1000);
+    const interval = config.patternInterval || '5';
+
+    // 1. Evaluate all Indices
+    for (const idx of INDICES) {
+      const item = idxFeed[String(idx.securityId)];
+      if (!item) continue;
+      const ltp = Number(item.last_price);
+      const ohlc = item.ohlc || {};
+      const key = idx.key;
+
+      let range = state.ranges12Pm[key];
+      const needIntraday =
+        (ist.isAfter12Pm && (!range || !range.lockedAt12Pm)) ||
+        forceIntradayBackfill ||
+        (shouldScanPatterns && idx.key === config.selectedIndexKey);
+
+      if (needIntraday) {
+        try {
+          const intra = await fetchIntradayCandles({
+            clientId: config.clientId,
+            accessToken: config.accessToken,
+            securityId: idx.securityId,
+            exchangeSegment: idx.exchangeSegment,
+            instrument: idx.instrument,
+            interval,
+            dateStr: ist.dateStr
+          });
+          if (ist.isAfter12Pm && intra.range12) {
+            range = { ...intra.range12, lockedAt12Pm: true, source: 'INTRADAY_12PM' };
+            state.ranges12Pm[key] = range;
+          }
+          if (intra.candles?.length >= 12) {
+            const pats = detectAllPatterns(intra.candles);
+            state.patternsBySymbol[key] = pats;
+            for (const p of pats) {
+              const pKey = `${key}-PAT-${p.code}`;
+              const lastPatAt = state.detectorStates[pKey]?.lastAlertAt || 0;
+              if (now - lastPatAt >= (config.cooldownMinutes || 5) * 60 * 1000) {
+                state.detectorStates[pKey] = { lastAlertAt: now };
+                newAlerts.push({
+                  id: `${pKey}-${now}`,
+                  symbol: key,
+                  name: idx.name,
+                  type: 'INDEX',
+                  signal: p.code,
+                  signalLabel: p.label,
+                  detail: p.detail,
+                  bias: p.bias,
+                  ltp,
+                  high12: range?.high12 || ohlc.high,
+                  low12: range?.low12 || ohlc.low,
+                  changePct: ohlc.close ? ((ltp - ohlc.close) / ohlc.close) * 100 : 0,
+                  timestamp: now
+                });
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (ist.isBefore12Pm) {
+        const dayHigh = Number(ohlc.high || ltp);
+        const dayLow = Number(ohlc.low || ltp);
+        range = {
+          high12: range?.high12 ? Math.max(range.high12, dayHigh) : dayHigh,
+          low12: range?.low12 ? Math.min(range.low12, dayLow) : dayLow,
+          lockedAt12Pm: false,
+          source: 'LIVE_PRE_12PM'
+        };
+        state.ranges12Pm[key] = range;
+      } else if (!range) {
+        range = {
+          high12: Number(ohlc.high || ltp),
+          low12: Number(ohlc.low || ltp),
+          lockedAt12Pm: true,
+          source: 'OHLC_FALLBACK'
+        };
+        state.ranges12Pm[key] = range;
+      }
+
+      const result = evaluateInstrumentSignal({
+        symbol: idx.key,
+        name: idx.name,
+        type: 'INDEX',
+        indexGroup: idx.key,
+        selectedIndexKey: config.selectedIndexKey,
+        ltp,
+        ohlc,
+        high12: range?.high12,
+        low12: range?.low12,
+        prevState: state.detectorStates[idx.key],
+        config
+      });
+
+      result.patterns = state.patternsBySymbol[key] || [];
+      state.detectorStates[idx.key] = result.nextState;
+      state.snapshots[idx.key] = result;
+      if (result.newAlert) newAlerts.push(result.newAlert);
+    }
+
+    const selectedIdxSnap = state.snapshots[config.selectedIndexKey];
+    const indexBias = selectedIdxSnap?.bias || 'NEUTRAL';
+
+    // 2. Evaluate High-Momentum Stocks
+    const stockRows = [];
+    for (const st of stocks) {
+      const item = eqFeed[String(st.securityId)];
+      if (!item) continue;
+      const ltp = Number(item.last_price);
+      const ohlc = item.ohlc || {};
+      const key = st.symbol;
+
+      let range = state.ranges12Pm[key];
+      if (ist.isBefore12Pm) {
+        const dayHigh = Number(ohlc.high || ltp);
+        const dayLow = Number(ohlc.low || ltp);
+        range = {
+          high12: range?.high12 ? Math.max(range.high12, dayHigh) : dayHigh,
+          low12: range?.low12 ? Math.min(range.low12, dayLow) : dayLow,
+          lockedAt12Pm: false,
+          source: 'LIVE_PRE_12PM'
+        };
+        state.ranges12Pm[key] = range;
+      } else if (!range || !range.lockedAt12Pm) {
+        range = {
+          high12: Number(ohlc.high || ltp),
+          low12: Number(ohlc.low || ltp),
+          lockedAt12Pm: true,
+          source: 'OHLC_SNAPSHOT'
+        };
+        state.ranges12Pm[key] = range;
+      }
+
+      const result = evaluateInstrumentSignal({
+        symbol: st.symbol,
+        name: st.name,
+        type: 'STOCK',
+        indexGroup: st.indexGroup,
+        selectedIndexKey: config.selectedIndexKey,
+        ltp,
+        ohlc,
+        high12: range?.high12,
+        low12: range?.low12,
+        prevState: state.detectorStates[key],
+        config
+      });
+
+      result.indexAlignedSignal =
+        (indexBias === 'BULLISH' && result.bias === 'BULLISH') ||
+        (indexBias === 'BEARISH' && result.bias === 'BEARISH');
+      result.patterns = state.patternsBySymbol[key] || [];
+
+      state.detectorStates[key] = result.nextState;
+      state.snapshots[key] = result;
+      stockRows.push({ st, result, ltp, ohlc });
+      if (result.newAlert) {
+        result.newAlert.indexAlignedSignal = result.indexAlignedSignal;
+        newAlerts.push(result.newAlert);
+      }
+    }
+
+    // 3. Pattern scan on top 6 highest-momentum stocks (every 60s or on demand)
+    if (shouldScanPatterns) {
+      const topMomentum = [...stockRows]
+        .sort((a, b) => Math.abs(b.result.changePct || 0) - Math.abs(a.result.changePct || 0))
+        .slice(0, 6);
+
+      for (const { st, result, ltp, ohlc } of topMomentum) {
+        try {
+          const intra = await fetchIntradayCandles({
+            clientId: config.clientId,
+            accessToken: config.accessToken,
+            securityId: st.securityId,
+            exchangeSegment: 'NSE_EQ',
+            instrument: 'EQUITY',
+            interval,
+            dateStr: ist.dateStr
+          });
+          if (ist.isAfter12Pm && intra.range12) {
+            state.ranges12Pm[st.symbol] = { ...intra.range12, lockedAt12Pm: true, source: 'INTRADAY_12PM' };
+            result.high12 = intra.range12.high12;
+            result.low12 = intra.range12.low12;
+          }
+          if (intra.candles?.length >= 12) {
+            const pats = detectAllPatterns(intra.candles);
+            state.patternsBySymbol[st.symbol] = pats;
+            result.patterns = pats;
+            for (const p of pats) {
+              const pKey = `${st.symbol}-PAT-${p.code}`;
+              const lastPatAt = state.detectorStates[pKey]?.lastAlertAt || 0;
+              if (now - lastPatAt >= (config.cooldownMinutes || 5) * 60 * 1000) {
+                state.detectorStates[pKey] = { lastAlertAt: now };
+                newAlerts.push({
+                  id: `${pKey}-${now}`,
+                  symbol: st.symbol,
+                  name: st.name,
+                  type: 'STOCK',
+                  indexGroup: st.indexGroup,
+                  signal: p.code,
+                  signalLabel: p.label,
+                  detail: p.detail,
+                  bias: p.bias,
+                  ltp,
+                  high12: result.high12,
+                  low12: result.low12,
+                  changePct: result.changePct,
+                  indexAlignedSignal:
+                    (indexBias === 'BULLISH' && p.bias === 'BULLISH') ||
+                    (indexBias === 'BEARISH' && p.bias === 'BEARISH'),
+                  timestamp: now
+                });
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      state.lastPatternScanAt = now;
+    }
+
+    if (newAlerts.length > 0) {
+      state.alerts = [...newAlerts, ...state.alerts].slice(0, 100);
+      if (config.notificationsEnabled) {
+        for (const alert of newAlerts.slice(0, 3)) {
+          chrome.notifications.create(alert.id, {
+            type: 'basic',
+            iconUrl: 'icons/icon128.png',
+            title: `${alert.symbol}: ${alert.signalLabel}`,
+            message: `LTP: ₹${alert.ltp.toFixed(2)} | ${alert.detail || `12PM H: ${alert.high12.toFixed(2)} / L: ${alert.low12.toFixed(2)}`}`
+          });
+        }
+      }
+      chrome.action.setBadgeText({ text: String(state.alerts.length) });
+      chrome.action.setBadgeBackgroundColor({
+        color: newAlerts[0].bias === 'BULLISH' ? '#10B981' : '#EF4444'
+      });
+    }
+
+    state.lastScanAt = now;
+    state.lastError = null;
+    await chrome.storage.local.set({ radarState: state });
+    return state;
+  } catch (err) {
+    state.lastError = err.message;
+    state.lastScanAt = Date.now();
+    await chrome.storage.local.set({ radarState: state });
+    return state;
+  }
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.alarms.create(ALARM_NAME, { periodInMinutes: 1 });
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  chrome.alarms.create(ALARM_NAME, { periodInMinutes: 1 });
+});
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === ALARM_NAME) {
+    const ist = getIstTimeInfo();
+    getConfig().then((cfg) => {
+      if (cfg.mode === 'CLOUD' || ist.isMarketOpen) {
+        runMarketScan();
+      }
+    });
+  }
+});
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === 'SCAN_NOW') {
+    runMarketScan({
+      forceIntradayBackfill: Boolean(msg.forceIntradayBackfill),
+      scanPatterns: Boolean(msg.scanPatterns)
+    })
+      .then((state) => sendResponse({ ok: true, state }))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (msg?.type === 'CLEAR_SIGNALS') {
+    chrome.storage.local.get('radarState').then(async ({ radarState }) => {
+      if (radarState) {
+        radarState.alerts = [];
+        await chrome.storage.local.set({ radarState });
+      }
+      chrome.action.setBadgeText({ text: '' });
+      sendResponse({ ok: true });
+    });
+    return true;
+  }
+
+  if (msg?.type === 'TEST_ALERT') {
+    chrome.notifications.create(`test-${Date.now()}`, {
+      type: 'basic',
+      iconUrl: 'icons/icon128.png',
+      title: 'NIFTY: Double Bottom + 12PM Breakout (Test)',
+      message: 'LTP: ₹24,520.50 | 12PM H: 24,500.00 / L: 24,380.00 (+0.65%)'
+    });
+    sendResponse({ ok: true });
+    return true;
+  }
+});
