@@ -519,8 +519,131 @@ export function detectAllPatterns(candles) {
       const mm = Number(parts.find((x) => x.type === 'minute')?.value || 0);
       const mins = hh * 60 + mm;
       if (mins >= 12 * 60 + 30 && mins <= 15 * 60 + 30) add('KILL_ZONE_LONDON', 'Kill Zone: London Open', 'NEUTRAL', 'Time Window', 'High-volatility ICT London kill zone (IST 12:30–15:30)');
-      else if (mins >= 18 * 60 + 30 && mins <= 21 * 60 + 30) add('KILL_ZONE_NEWYORK', 'Kill Zone: New York Open', 'NEUTRAL', 'Time Window', 'High-volatility ICT New York kill zone (IST 18:30–21:30)');
+      else if (mins >= 20 * 60 && mins <= 21 * 60 + 30) add('KILL_ZONE_NEWYORK', 'Kill Zone: New York Open', 'NEUTRAL', 'Time Window', 'ICT New York AM kill zone 9:30–11:00 AM EST (IST 20:00–21:30)');
     }
   } catch (_) {}
+
+  // ── Batch 3 (SMC checklist series): OTE, Silver Bullet, Asian sweep, A+ score ──
+  const istMinsOf = (ts) => {
+    const t = Number(ts) || 0;
+    if (t <= 0) return null;
+    const d = new Date(t < 1e12 ? t * 1000 : t);
+    const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d);
+    return Number(parts.find((x) => x.type === 'hour')?.value || 0) * 60 + Number(parts.find((x) => x.type === 'minute')?.value || 0);
+  };
+  const nowMins = istMinsOf(last.timestamp);
+  const inLondonKZ = nowMins !== null && nowMins >= 12 * 60 + 30 && nowMins <= 15 * 60 + 30;
+  const inNyKZ = nowMins !== null && nowMins >= 20 * 60 && nowMins <= 21 * 60 + 30;
+  const inSilverBullet = nowMins !== null && nowMins >= 20 * 60 + 30 && nowMins <= 21 * 60 + 30;
+
+  // Recent FVGs (last 10 candles) with CE (50%) levels
+  const recentFvgs = [];
+  for (let i = Math.max(2, n - 10); i < n; i++) {
+    const a = candles[i - 2], c = candles[i];
+    if (c.low > a.high) recentFvgs.push({ bias: 'BULLISH', lo: a.high, hi: c.low, ce: (a.high + c.low) / 2 });
+    if (c.high < a.low) recentFvgs.push({ bias: 'BEARISH', lo: c.high, hi: a.low, ce: (c.high + a.low) / 2 });
+  }
+  const nearCe = (bias) => recentFvgs.some((g) => g.bias === bias && last.low <= g.ce * 1.002 && last.high >= g.ce * 0.998);
+
+  // Silver Bullet: 10:00–11:00 AM EST (IST 20:30–21:30) FVG/CE pullback entry
+  if (inSilverBullet && nearCe('BULLISH') && last.close > last.open) {
+    add('SILVER_BULLET_BULL', 'Silver Bullet ↑ (NY 10–11AM)', 'BULLISH', 'Time Window', 'FVG CE pullback entry inside Silver Bullet window (IST 20:30–21:30)');
+  }
+  if (inSilverBullet && nearCe('BEARISH') && last.close < last.open) {
+    add('SILVER_BULLET_BEAR', 'Silver Bullet ↓ (NY 10–11AM)', 'BEARISH', 'Time Window', 'Bearish FVG CE pullback entry inside Silver Bullet window');
+  }
+
+  // OTE zone (61.8–78.6% retracement) + FVG/engulf confirmation
+  {
+    const leg2 = recent;
+    let tIdx = 0, pIdx = -1;
+    for (let i = 0; i < leg2.length; i++) if (leg2[i].low < leg2[tIdx].low) tIdx = i;
+    for (let i = tIdx; i < leg2.length; i++) if (pIdx < 0 || leg2[i].high > leg2[pIdx].high) pIdx = i;
+    if (pIdx > tIdx + 3) {
+      const hi = leg2[pIdx].high, lo = leg2[tIdx].low, rangeLeg = hi - lo;
+      const oteHi = hi - 0.618 * rangeLeg, oteLo = hi - 0.786 * rangeLeg;
+      const hasFvgBull = detected.some((d) => d.code === 'FVG_BULLISH');
+      const engulfBull = detected.some((d) => d.code === 'BULLISH_ENGULFING');
+      if (last.low <= oteHi && last.low >= oteLo * 0.998 && last.close > last.open && (hasFvgBull || engulfBull || nearCe('BULLISH'))) {
+        add('OTE_ENTRY_BULL', 'OTE Zone Entry ↑ (61.8–78.6%)', 'BULLISH', 'Price Action', `Price in discount OTE ${oteLo.toFixed(2)}–${oteHi.toFixed(2)} with FVG/confirmation`);
+      }
+    }
+    let pkIdx = 0, trIdx = -1;
+    for (let i = 0; i < leg2.length; i++) if (leg2[i].high > leg2[pkIdx].high) pkIdx = i;
+    for (let i = pkIdx; i < leg2.length; i++) if (trIdx < 0 || leg2[i].low < leg2[trIdx].low) trIdx = i;
+    if (trIdx > pkIdx + 3) {
+      const hi2 = leg2[pkIdx].high, lo2 = leg2[trIdx].low, rangeLeg2 = hi2 - lo2;
+      const oteLo2 = lo2 + 0.618 * rangeLeg2, oteHi2 = lo2 + 0.786 * rangeLeg2;
+      const hasFvgBear = detected.some((d) => d.code === 'FVG_BEARISH');
+      const engulfBear = detected.some((d) => d.code === 'BEARISH_ENGULFING');
+      if (last.high >= oteLo2 && last.high <= oteHi2 * 1.002 && last.close < last.open && (hasFvgBear || engulfBear || nearCe('BEARISH'))) {
+        add('OTE_ENTRY_BEAR', 'OTE Zone Entry ↓ (61.8–78.6%)', 'BEARISH', 'Price Action', `Price in premium OTE ${oteLo2.toFixed(2)}–${oteHi2.toFixed(2)} with FVG/confirmation`);
+      }
+    }
+  }
+
+  // Asian range sweep (first-hour range swept & reversed) — London KZ manipulation style
+  {
+    const withTs = candles.filter((c) => Number(c.timestamp) > 0);
+    let firstHour;
+    if (withTs.length >= 6 && istMinsOf(withTs[0].timestamp) !== null) {
+      firstHour = withTs.filter((c) => { const m = istMinsOf(c.timestamp); return m !== null && m < 10 * 60 + 15; });
+    } else {
+      firstHour = candles.slice(0, Math.min(12, n - 12));
+    }
+    if (firstHour.length >= 3) {
+      const aHi = Math.max(...firstHour.map((c) => c.high));
+      const aLo = Math.min(...firstHour.map((c) => c.low));
+      if (last.low < aLo && last.close > aLo && last.close > last.open) {
+        add('ASIAN_RANGE_SWEEP_BULL', 'Asian Range Sweep ↑', 'BULLISH', 'Price Action', `Swept first-hour low ${aLo.toFixed(2)} (SSL) & reversed up`);
+      }
+      if (last.high > aHi && last.close < aHi && last.close < last.open) {
+        add('ASIAN_RANGE_SWEEP_BEAR', 'Asian Range Sweep ↓', 'BEARISH', 'Price Action', `Swept first-hour high ${aHi.toFixed(2)} (BSL) & reversed down`);
+      }
+    }
+  }
+  // SMC 7-step checklist composite (HTF bias, liquidity, BOS, kill zone, FVG/OB@OTE, entry@CE)
+  {
+    let htbias = null;
+    if (highs.length >= 2 && lows.length >= 2) {
+      const hP = highs[highs.length - 2].price, hL = highs[highs.length - 1].price;
+      const lP = lows[lows.length - 2].price, lL = lows[lows.length - 1].price;
+      if (hL > hP && lL > lP) htbias = 'BULLISH';
+      else if (hL < hP && lL < lP) htbias = 'BEARISH';
+    }
+    if (htbias) {
+      const has = (code) => detected.some((d) => d.code === code);
+      const eqHighs = highs.length >= 2 && pctDiff(highs[highs.length - 2].price, highs[highs.length - 1].price) <= 0.4;
+      const eqLows = lows.length >= 2 && pctDiff(lows[lows.length - 2].price, lows[lows.length - 1].price) <= 0.4;
+      const liqMarked = htbias === 'BULLISH' ? eqLows : eqHighs;
+      const swept = htbias === 'BULLISH'
+        ? (has('BULLISH_FAKEOUT') || has('LIQUIDITY_HUNT_BREAK_BULL') || has('ASIAN_RANGE_SWEEP_BULL'))
+        : (has('BEARISH_FAKEOUT') || has('LIQUIDITY_HUNT_BREAK_BEAR') || has('ASIAN_RANGE_SWEEP_BEAR'));
+      const bos = htbias === 'BULLISH'
+        ? (has('BOS_RETEST_BULL') || has('EXPANSION_BREAKOUT_BULL') || has('CHOCH_BULL'))
+        : (has('SUPPLY_OB_RETEST') || has('EXPANSION_BREAKOUT_BEAR') || has('CHOCH_BEAR'));
+      const kz = inLondonKZ || inNyKZ;
+      const fvgOb = htbias === 'BULLISH'
+        ? (has('OTE_ENTRY_BULL') || has('FVG_BULLISH') || has('DEMAND_ZONE_RETEST'))
+        : (has('OTE_ENTRY_BEAR') || has('FVG_BEARISH') || has('SUPPLY_ZONE_RETEST'));
+      const ceEntry = nearCe(htbias);
+      const checks = [
+        ['HTF bias', true],
+        ['Liquidity marked', liqMarked],
+        ['Liquidity swept', swept],
+        ['BOS/displacement', bos],
+        ['Kill zone', kz],
+        ['FVG/OB at OTE', fvgOb],
+        ['Entry near CE', ceEntry]
+      ];
+      const score = checks.filter((c) => c[1]).length;
+      const detail = `SMC checklist ${score}/7 [${checks.map((c) => `${c[1] ? '✓' : '✗'}${c[0]}`).join(' · ')}]${score >= 6 ? ' — A+ setup, full confidence' : ''}`;
+      if (score >= 6) {
+        add(htbias === 'BULLISH' ? 'SMC_A_PLUS_LONG' : 'SMC_A_PLUS_SHORT', htbias === 'BULLISH' ? 'SMC A+ Long Setup (6+/7)' : 'SMC A+ Short Setup (6+/7)', htbias, 'SMC Checklist', detail);
+      } else if (score >= 5) {
+        add(htbias === 'BULLISH' ? 'SMC_SETUP_LONG' : 'SMC_SETUP_SHORT', htbias === 'BULLISH' ? 'SMC Long Setup (5/7)' : 'SMC Short Setup (5/7)', htbias, 'SMC Checklist', detail);
+      }
+    }
+  }
   return detected;
 }
