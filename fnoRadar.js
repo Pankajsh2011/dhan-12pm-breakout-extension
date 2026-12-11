@@ -27,7 +27,7 @@ function pickRow(r) {
     ltp: num(r.lastPrice, r.LTP, r.ltp, r.last_price, r.LastPrice),
     prevClose: num(r.previousClosePrice, r.previous_close_price, r.prevClosePrice, r.prev_close, r.previousClose),
     oi: num(r.openInterest, r.open_interest, r.oi, r.OpenInterest),
-    iv: num(r.impliedVolatility, r.iv, r.IV),
+    iv: num(r.impliedVolatility, r.implied_volatility, r.iv, r.IV),
     securityId: num(r.securityId, r.security_id, r.token, r.scripId, r.ScripId) || null
   };
 }
@@ -52,7 +52,23 @@ function findSideArrays(data) {
 
 export function parseOptionChain(json) {
   const data = json?.data ?? json ?? {};
-  const spot = num(data.spot_price, data.spotPrice, data.underlyingPrice, data.last_price);
+  const spot = num(data.last_price, data.spot_price, data.spotPrice, data.underlyingPrice);
+  // Real Dhan v2 shape: data.oc is a MAP keyed by strike string ->
+  // { ce: { security_id, last_price, oi, implied_volatility, ... }, pe: { ... } }
+  const oc = data.oc || data.optionChain || data.chain;
+  if (oc && typeof oc === 'object' && !Array.isArray(oc)) {
+    const ce = [], pe = [];
+    for (const [strikeStr, v] of Object.entries(oc)) {
+      const strike = num(strikeStr, v?.strikePrice, v?.strike);
+      if (!strike) continue;
+      const ceRaw = v?.ce || v?.call || v?.CE;
+      const peRaw = v?.pe || v?.put || v?.PE;
+      if (ceRaw) { const r = pickRow(ceRaw); r.strike = strike; ce.push(r); }
+      if (peRaw) { const r = pickRow(peRaw); r.strike = strike; pe.push(r); }
+    }
+    if (ce.length || pe.length) return { spot, ce, pe };
+  }
+  // Fallback: array-of-rows shapes (other SDKs / future changes)
   const { ce, pe } = findSideArrays(data);
   return { spot, ce, pe };
 }
@@ -64,8 +80,8 @@ function nearestAtm(rows, spot) {
 
 function enrich(row, prevPremium) {
   if (!row) return null;
-  const changePct = row.prevClose > 0 ? ((row.ltp - row.prevClose) / row.prevClose) * 100 : 0;
   const scanPct = prevPremium > 0 ? ((row.ltp - prevPremium) / prevPremium) * 100 : 0;
+  const changePct = row.prevClose > 0 ? ((row.ltp - row.prevClose) / row.prevClose) * 100 : scanPct;
   return { ...row, changePct, scanPct };
 }
 
