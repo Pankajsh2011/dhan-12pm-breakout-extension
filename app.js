@@ -258,7 +258,7 @@ function render() {
               <div style="margin-top:4px;"><span class="sig-badge sig-${idxSnap?.signal || 'WAIT_12PM'}">${idxSnap?.signalLabel || 'Waiting'}</span></div>
               <div class="mini sub">Index 12PM H/L ke saath CE/PE premium confirm hone par alert aayega</div>
             </div>
-          </div>` : `<div class="sub">F&amp;O radar waiting for first option-chain scan (har ~60s, market hours me). Index 12PM high/low break + ATM premium momentum yahan dikhega.</div>`}
+          </div>` : `<div class="sub">F&amp;O radar waiting for first option-chain scan (har ~60s, market hours me). Index 12PM high/low break + ATM premium momentum yahan dikhega.${fno?.error ? `<div style="color:#f87171;margin-top:4px;">⚠️ Last F&amp;O error: ${fno.error}</div>` : ''}</div>`}
           ${commoditySnaps.length ? `
           <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border);">
             <span class="sub" style="font-weight:700;">Commodity (MCX) — 12PM High/Low:</span>
@@ -277,7 +277,7 @@ function render() {
                 </tbody>
               </table>
             </div>
-          </div>` : `<div class="sub" style="margin-top:8px;">MCX commodity abhi disabled hai — instruments.js me real securityId bharne par GOLD/SILVER/CRUDEOIL aadi live detect honge.</div>`}
+          </div>` : `<div class="sub" style="margin-top:8px;">MCX commodity abhi disabled hai — instruments.js me real securityId bharne par GOLD/SILVER/CRUDEOIL aadi live detect honge.${radarState?.commodityError ? `<div style="color:#f87171;margin-top:4px;">⚠️ MCX error: ${radarState.commodityError}</div>` : ''}</div>`}
         </div>
 
         <div class="card">

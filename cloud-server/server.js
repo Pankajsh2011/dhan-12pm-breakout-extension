@@ -306,9 +306,10 @@ async function runCloudScan(forcePatterns = false) {
         }
         const commFeed = await fetchMarketOhlc({ clientId: config.clientId, accessToken: config.accessToken, segments });
         const { alerts: commAlerts } = evaluateCommodities({ feed: commFeed, state, config, ist, now, commodities: mergedComms });
+        state.commodityError = null;
         newAlerts.push(...commAlerts);
       }
-    } catch (_) {}
+    } catch (e) { state.commodityError = String(e?.message || e); }
     try {
       if (config.fnoEnabled !== false && (ist.isMarketOpen || forcePatterns) && now - (state.lastOptionScanAt || 0) >= 60000) {
         const indexSnap = state.snapshots[config.selectedIndexKey];
@@ -316,7 +317,8 @@ async function runCloudScan(forcePatterns = false) {
         if (indexSnap && indexDef) {
           state.lastOptionScanAt = now;
           const res = await scanSelectedIndexOptions({ config, indexDef, indexSnap });
-          if (res) {
+          if (res && !res.chain && res.error) { state.fno = { error: res.error, updatedAt: now }; }
+          if (res && res.chain) {
             const ev = evaluateOptionMomentum({
               indexKey: config.selectedIndexKey,
               indexSnap,

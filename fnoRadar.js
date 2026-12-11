@@ -174,7 +174,7 @@ export async function scanSelectedIndexOptions({ config, indexDef, indexSnap }) 
       .map((e) => String(e).slice(0, 10))
       .filter(Boolean)
       .sort();
-    if (!expiryList.length) return null;
+    if (!expiryList.length) return { error: 'No option expiries returned by Dhan for this index.' };
     const today = new Date().toISOString().slice(0, 10);
     const expiry = expiryList.find((e) => e >= today) || expiryList[0];
     const json = await fetchOptionChain({
@@ -185,9 +185,9 @@ export async function scanSelectedIndexOptions({ config, indexDef, indexSnap }) 
       expiry
     });
     const chain = parseOptionChain(json);
-    if (!chain.ce.length && !chain.pe.length) return null;
+    if (!chain.ce.length && !chain.pe.length) return { error: 'Option chain returned no CE/PE rows (response shape mismatch?) expiry=' + expiry };
     return { expiry, chain };
-  } catch (_) {
-    return null;
+  } catch (e) {
+    return { error: String(e?.message || e) };
   }
 }
