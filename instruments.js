@@ -28,6 +28,19 @@ export const DEFAULT_MOMENTUM_STOCKS = [
   { symbol: 'SUNPHARMA', name: 'Sun Pharma', securityId: 3351, exchangeSegment: 'NSE_EQ', indexGroup: 'NIFTY' }
 ];
 
+// Commodity (MCX) future contracts watched with the same 12 PM high/low engine.
+// Fill the REAL near-expiry contract securityId from Dhan scrip master:
+//   https://images.dhan.co/api-data/api-scrip-master.csv  (filter segment MCX_COMM / FUTCOM)
+// securityId 0 = disabled. MCX ids change every expiry month, so never hardcode guesses.
+export const COMMODITIES = [
+  { key: 'GOLD', name: 'Gold MCX', securityId: 0, exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
+  { key: 'SILVER', name: 'Silver MCX', securityId: 0, exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
+  { key: 'CRUDEOIL', name: 'Crude Oil MCX', securityId: 0, exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
+  { key: 'NATURALGAS', name: 'Natural Gas MCX', securityId: 0, exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
+  { key: 'COPPER', name: 'Copper MCX', securityId: 0, exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
+  { key: 'ALUMINIUM', name: 'Aluminium MCX', securityId: 0, exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' }
+];
+
 export const DEFAULT_CONFIG = {
   mode: 'LOCAL', // 'LOCAL' | 'CLOUD'
   cloudUrl: '',
@@ -44,5 +57,9 @@ export const DEFAULT_CONFIG = {
   cooldownMinutes: 5,
   soundEnabled: true,
   notificationsEnabled: true,
-  customStocks: []
+  customStocks: [],
+  fnoEnabled: true,
+  fnoPremiumJumpPct: 8,
+  commodityEnabled: true,
+  customCommodities: []
 };

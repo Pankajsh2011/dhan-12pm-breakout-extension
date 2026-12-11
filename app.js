@@ -123,6 +123,8 @@ function render() {
   const snapshots = radarState?.snapshots || {};
   const idxSnap = snapshots[config.selectedIndexKey] || null;
   const idxRange = radarState?.ranges12Pm?.[config.selectedIndexKey] || null;
+  const fno = radarState?.fno || null;
+  const commoditySnaps = Object.values(snapshots).filter((x) => x.type === 'COMMODITY');
   const alerts = radarState?.alerts || [];
   const isDashboard = document.body.classList.contains('dashboard-mode');
 
@@ -227,6 +229,55 @@ function render() {
               ${renderPatternChips(idxSnap.patterns)}
             </div>
           ` : ''}
+        </div>
+
+        <div class="card">
+          <div class="row-between" style="margin-bottom:8px;">
+            <strong>🎯 F&amp;O Momentum — ${config.selectedIndexKey} ATM Options</strong>
+            <span class="sub">${fno?.expiry ? `Expiry ${fno.expiry}` : (config.fnoEnabled === false ? 'Disabled in settings' : 'Waiting first scan…')}</span>
+          </div>
+          ${fno?.ce || fno?.pe ? `
+          <div class="metrics-grid">
+            <div class="metric">
+              <div class="label">ATM CE Strike</div>
+              <div class="val">${fno.ce ? formatNum(fno.ce.strike) : '—'}</div>
+              <div class="mini ${fno.ce && fno.ce.changePct >= 0 ? 'pos' : 'neg'}">${fno.ce ? `Prem ₹${formatNum(fno.ce.ltp)} (${fno.ce.changePct >= 0 ? '+' : ''}${fno.ce.changePct.toFixed(1)}%)` : '—'}</div>
+            </div>
+            <div class="metric">
+              <div class="label">ATM PE Strike</div>
+              <div class="val">${fno.pe ? formatNum(fno.pe.strike) : '—'}</div>
+              <div class="mini ${fno.pe && fno.pe.changePct >= 0 ? 'pos' : 'neg'}">${fno.pe ? `Prem ₹${formatNum(fno.pe.ltp)} (${fno.pe.changePct >= 0 ? '+' : ''}${fno.pe.changePct.toFixed(1)}%)` : '—'}</div>
+            </div>
+            <div class="metric">
+              <div class="label">ATM Strike</div>
+              <div class="val">${fno.atmStrike ? formatNum(fno.atmStrike) : '—'}</div>
+              <div class="mini sub">Spot ${idxSnap ? formatNum(idxSnap.ltp) : '—'}</div>
+            </div>
+            <div class="metric">
+              <div class="label">Option Signal</div>
+              <div style="margin-top:4px;"><span class="sig-badge sig-${idxSnap?.signal || 'WAIT_12PM'}">${idxSnap?.signalLabel || 'Waiting'}</span></div>
+              <div class="mini sub">Index 12PM H/L ke saath CE/PE premium confirm hone par alert aayega</div>
+            </div>
+          </div>` : `<div class="sub">F&amp;O radar waiting for first option-chain scan (har ~60s, market hours me). Index 12PM high/low break + ATM premium momentum yahan dikhega.</div>`}
+          ${commoditySnaps.length ? `
+          <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border);">
+            <span class="sub" style="font-weight:700;">Commodity (MCX) — 12PM High/Low:</span>
+            <div style="overflow-x:auto;margin-top:6px;">
+              <table>
+                <thead><tr><th>Commodity</th><th>LTP</th><th>Chg %</th><th>12PM H / L</th><th>Signal</th></tr></thead>
+                <tbody>
+                ${commoditySnaps.map((x) => `
+                  <tr>
+                    <td><strong>${x.symbol}</strong></td>
+                    <td><strong>${formatNum(x.ltp)}</strong></td>
+                    <td class="${x.changePct >= 0 ? 'pos' : 'neg'}"><strong>${x.changePct >= 0 ? '+' : ''}${(x.changePct || 0).toFixed(2)}%</strong></td>
+                    <td><span class="pos">${formatNum(x.high12)}</span><br/><span class="neg">${formatNum(x.low12)}</span></td>
+                    <td><span class="sig-badge sig-${x.signal}">${x.signalLabel || x.signal}</span></td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>` : `<div class="sub" style="margin-top:8px;">MCX commodity abhi disabled hai — instruments.js me real securityId bharne par GOLD/SILVER/CRUDEOIL aadi live detect honge.</div>`}
         </div>
 
         <div class="card">

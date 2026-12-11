@@ -2,10 +2,11 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { INDICES, DEFAULT_MOMENTUM_STOCKS, DEFAULT_CONFIG } from '../instruments.js';
+import { INDICES, DEFAULT_MOMENTUM_STOCKS, DEFAULT_CONFIG, COMMODITIES } from '../instruments.js';
 import { fetchMarketOhlc, fetchIntradayCandles, getIstTimeInfo } from '../dhanApi.js';
 import { evaluateInstrumentSignal } from '../detector.js';
 import { detectAllPatterns } from '../patterns.js';
+import { evaluateOptionMomentum, evaluateCommodities, scanSelectedIndexOptions } from '../fnoRadar.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_FILE = path.join(__dirname, 'cloud-config.json');
@@ -288,6 +289,68 @@ async function runCloudScan(forcePatterns = false) {
       }
       state.lastPatternScanAt = now;
     }
+
+    // F&O + Commodity radar (isolated: failures here never break the main scan)
+    try {
+      const mergedComms = COMMODITIES.filter((c) => Number(c.securityId) > 0);
+      for (const c of (Array.isArray(config.customCommodities) ? config.customCommodities : [])) {
+        if (c && Number(c.securityId) > 0 && !mergedComms.some((m) => String(m.securityId) === String(c.securityId))) {
+          mergedComms.push({ exchangeSegment: 'MCX_COMM', ...c });
+        }
+      }
+      if (config.commodityEnabled !== false && mergedComms.length) {
+        const segments = {};
+        for (const c of mergedComms) {
+          const seg = c.exchangeSegment || 'MCX_COMM';
+          (segments[seg] ||= []).push(Number(c.securityId));
+        }
+        const commFeed = await fetchMarketOhlc({ clientId: config.clientId, accessToken: config.accessToken, segments });
+        const { alerts: commAlerts } = evaluateCommodities({ feed: commFeed, state, config, ist, now, commodities: mergedComms });
+        newAlerts.push(...commAlerts);
+      }
+    } catch (_) {}
+    try {
+      if (config.fnoEnabled !== false && ist.isMarketOpen && now - (state.lastOptionScanAt || 0) >= 60000) {
+        const indexSnap = state.snapshots[config.selectedIndexKey];
+        const indexDef = INDICES.find((i) => i.key === config.selectedIndexKey);
+        if (indexSnap && indexDef) {
+          state.lastOptionScanAt = now;
+          const res = await scanSelectedIndexOptions({ config, indexDef, indexSnap });
+          if (res) {
+            const ev = evaluateOptionMomentum({
+              indexKey: config.selectedIndexKey,
+              indexSnap,
+              chain: res.chain,
+              prevFno: { ceLtp: state.fno?.ce?.ltp, peLtp: state.fno?.pe?.ltp },
+              config,
+              now
+            });
+            state.fno = { expiry: res.expiry, atmStrike: ev.atmStrike, ce: ev.ce, pe: ev.pe, updatedAt: now };
+            for (const signal of ev.signals) {
+              const pKey = `${config.selectedIndexKey}-${signal.code}`;
+              const lastAt = state.detectorStates[pKey]?.lastAlertAt || 0;
+              if (now - lastAt >= (config.cooldownMinutes || 5) * 60 * 1000) {
+                state.detectorStates[pKey] = { lastAlertAt: now };
+                newAlerts.push({
+                  id: `${pKey}-${now}`,
+                  symbol: config.selectedIndexKey,
+                  name: signal.label,
+                  type: 'OPTION',
+                  signal: signal.code,
+                  signalLabel: signal.label,
+                  detail: signal.detail,
+                  bias: signal.bias,
+                  ltp: indexSnap.ltp,
+                  high12: indexSnap.high12,
+                  low12: indexSnap.low12,
+                  timestamp: now
+                });
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {}
 
     if (newAlerts.length > 0) {
       state.alerts = [...newAlerts, ...state.alerts].slice(0, 100);

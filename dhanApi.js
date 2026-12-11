@@ -55,7 +55,7 @@ function buildHeaders(clientId, accessToken) {
  * Fetches live LTP + Day OHLC for multiple Indices (IDX_I) and Stocks (NSE_EQ).
  * Endpoint: POST https://api.dhan.co/v2/marketfeed/ohlc
  */
-export async function fetchMarketOhlc({ clientId, accessToken, idxIds = [], eqIds = [] }) {
+export async function fetchMarketOhlc({ clientId, accessToken, idxIds = [], eqIds = [], segments = null }) {
   if (!accessToken || !accessToken.trim()) {
     throw new Error('Dhan 24h Access Token missing. Please enter it in Settings.');
   }
@@ -63,6 +63,11 @@ export async function fetchMarketOhlc({ clientId, accessToken, idxIds = [], eqId
   const body = {};
   if (idxIds.length > 0) body.IDX_I = idxIds.map(Number);
   if (eqIds.length > 0) body.NSE_EQ = eqIds.map(Number);
+  if (segments && typeof segments === 'object') {
+    for (const [seg, ids] of Object.entries(segments)) {
+      if (Array.isArray(ids) && ids.length > 0) body[seg] = ids.map(Number);
+    }
+  }
 
   const res = await fetch(`${DHAN_BASE}/marketfeed/ohlc`, {
     method: 'POST',
@@ -162,4 +167,53 @@ export async function fetchIntradayCandles({
 export async function fetch12PmRangeFromIntraday(params) {
   const data = await fetchIntradayCandles(params);
   return data.range12;
+}
+
+/**
+ * Option chain expiry list for an underlying index.
+ * Endpoint: POST https://api.dhan.co/v2/optionchain/expirylist
+ * Rate limit: 1 request / 3 seconds (shared with optionchain).
+ */
+export async function fetchExpiryList({ clientId, accessToken, underSecurityId, underExchangeSegment }) {
+  if (!accessToken || !accessToken.trim()) {
+    throw new Error('Dhan 24h Access Token missing.');
+  }
+  const res = await fetch(`${DHAN_BASE}/optionchain/expirylist`, {
+    method: 'POST',
+    headers: buildHeaders(clientId, accessToken),
+    body: JSON.stringify({
+      UnderlyingScrip: Number(underSecurityId),
+      UnderlyingSeg: String(underExchangeSegment)
+    })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.status === 'failure' || json.status === 'failed') {
+    throw new Error(json.errorMessage || json.message || `Expiry List API Error (${res.status})`);
+  }
+  return json.data ?? json;
+}
+
+/**
+ * Real-time option chain (OI, Greeks, LTP, IV) for one expiry.
+ * Endpoint: POST https://api.dhan.co/v2/optionchain
+ * Payload fields are PascalCase per Dhan API.
+ */
+export async function fetchOptionChain({ clientId, accessToken, underSecurityId, underExchangeSegment, expiry }) {
+  if (!accessToken || !accessToken.trim()) {
+    throw new Error('Dhan 24h Access Token missing.');
+  }
+  const res = await fetch(`${DHAN_BASE}/optionchain`, {
+    method: 'POST',
+    headers: buildHeaders(clientId, accessToken),
+    body: JSON.stringify({
+      UnderlyingScrip: Number(underSecurityId),
+      UnderlyingSeg: String(underExchangeSegment),
+      Expiry: String(expiry)
+    })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.status === 'failure' || json.status === 'failed') {
+    throw new Error(json.errorMessage || json.message || `Option Chain API Error (${res.status})`);
+  }
+  return json;
 }
