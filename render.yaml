@@ -7,4 +7,4 @@ services:
     startCommand: "node cloud-server/server.js"
     envVars:
       - key: DESK_KEY
-        value: freshtokry-desk-2026
+        sync: false

@@ -31,7 +31,7 @@ export const DEFAULT_MOMENTUM_STOCKS = [
 export const DEFAULT_CONFIG = {
   mode: 'LOCAL', // 'LOCAL' | 'CLOUD'
   cloudUrl: '',
-  deskKey: 'freshtokry-desk-2026',
+  deskKey: '', // set your own desk passcode in the extension settings
   clientId: '',
   accessToken: '',
   tokenSavedAt: 0,

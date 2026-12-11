@@ -333,7 +333,7 @@ function render() {
             </div>
             <div class="field">
               <label>Shared Desk Passcode</label>
-              <input id="inpDeskKey" placeholder="freshtokry-desk-2026" value="${config.deskKey || ''}" />
+              <input id="inpDeskKey" placeholder="Your desk passcode (same on all PCs)" value="${config.deskKey || ''}" />
             </div>
           </div>
           ${cloudPushMsg ? `<div class="sub pos" style="margin-top:6px;">${cloudPushMsg}</div>` : ''}
