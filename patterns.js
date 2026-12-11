@@ -225,5 +225,302 @@ export function detectAllPatterns(candles) {
     }
   }
 
+  // ── Batch 2 (photo patterns): singles, multi-candle & gaps ──────────────
+  const bodyOf = (c) => Math.abs(c.close - c.open);
+  const rngOf = (c) => Math.max(c.high - c.low, 1e-9);
+  const upWK = (c) => c.high - Math.max(c.open, c.close);
+  const loWK = (c) => Math.min(c.open, c.close) - c.low;
+  const avgRange = (arr) => arr.reduce((a, c) => a + rngOf(c), 0) / Math.max(arr.length, 1);
+  const last10 = candles.slice(-11, -1);
+  const hi10 = Math.max(...last10.map((c) => c.high));
+  const lo10 = Math.min(...last10.map((c) => c.low));
+  const b = bodyOf(last), r = rngOf(last), uw = upWK(last), lw = loWK(last);
+  const isDoji = b / r <= 0.1;
+  const nearHighs = last.high >= hi10 * 0.998;
+  const nearLows = last.low <= lo10 * 1.002;
+
+  if (lw >= 2 * b && uw <= Math.max(b * 0.6, r * 0.18) && last.close > last.open && nearLows && b / r > 0.08) {
+    add('HAMMER', 'Hammer', 'BULLISH', 'Candlestick', 'Long lower wick rejection at lows');
+  }
+  if (uw >= 2 * b && lw <= Math.max(b * 0.6, r * 0.18) && last.close < last.open && nearHighs && b / r > 0.08) {
+    add('SHOOTING_STAR', 'Shooting Star', 'BEARISH', 'Candlestick', 'Long upper wick rejection at highs');
+  }
+  if (isDoji && b / r <= 0.08 && uw >= 0.65 * r && lw <= 0.12 * r && nearHighs) {
+    add('GRAVESTONE_DOJI', 'Gravestone Doji', 'BEARISH', 'Candlestick', 'Doji with long upper wick at highs');
+  }
+  if (isDoji && b / r <= 0.08 && lw >= 0.65 * r && uw <= 0.12 * r && nearLows) {
+    add('DRAGONFLY_DOJI', 'Dragonfly Doji', 'BULLISH', 'Candlestick', 'Doji with long lower wick at lows');
+  }
+  if (isDoji && uw >= 0.32 * r && lw >= 0.32 * r) {
+    add('LONG_LEGGED_DOJI', 'Long-Legged Doji', 'NEUTRAL', 'Candlestick', 'Doji with long wicks both sides (indecision)');
+  } else if (!isDoji && b / r > 0.1 && b / r <= 0.35 && uw >= b * 0.5 && lw >= b * 0.5) {
+    add('SPINNING_TOP', 'Spinning Top', 'NEUTRAL', 'Candlestick', 'Small body with wicks both sides');
+  }
+  if (r >= 1.5 * avgRange(last10)) {
+    if (last.close > last.open && b / r >= 0.8) add('BULLISH_MARUBOZU', 'Bullish Marubozu', 'BULLISH', 'Candlestick', 'Full-body green expansion candle (institutional interest)');
+    if (last.close < last.open && b / r >= 0.8) add('BEARISH_MARUBOZU', 'Bearish Marubozu', 'BEARISH', 'Candlestick', 'Full-body red expansion candle');
+  }
+  // Pin bar (wick >= 2x body) at extremes — direction by location
+  if (!isDoji && nearLows && lw >= 2 * b && lw >= 0.6 * r) add('PIN_BAR_BULL', 'Pin Bar (Bullish)', 'BULLISH', 'Price Action', 'Lower pin rejection at support/lows');
+  if (!isDoji && nearHighs && uw >= 2 * b && uw >= 0.6 * r) add('PIN_BAR_BEAR', 'Pin Bar (Bearish)', 'BEARISH', 'Price Action', 'Upper pin rejection at resistance/highs');
+
+  // Harami & Piercing / Dark Cloud (partial engulf variants)
+  if (prev.close < prev.open && last.close > last.open && last.open > prev.close && last.close < prev.open && lastBody < prevBody * 0.75) {
+    add('BULLISH_HARAMI', 'Bullish Harami', 'BULLISH', 'Candlestick', 'Small green inside prior big red body');
+  }
+  if (prev.close > prev.open && last.close < last.open && last.open < prev.close && last.close > prev.open && lastBody < prevBody * 0.75) {
+    add('BEARISH_HARAMI', 'Bearish Harami', 'BEARISH', 'Candlestick', 'Small red inside prior big green body');
+  }
+  if (prev.close < prev.open && last.close > last.open && last.open <= prev.close && last.close > (prev.open + prev.close) / 2 && last.close < prev.open) {
+    add('PIERCING_LINE', 'Piercing Line', 'BULLISH', 'Candlestick', 'Green closes into upper half of prior red body');
+  }
+  if (prev.close > prev.open && last.close < last.open && last.open >= prev.close && last.close < (prev.open + prev.close) / 2 && last.close > prev.open) {
+    add('DARK_CLOUD_COVER', 'Dark Cloud Cover', 'BEARISH', 'Candlestick', 'Red closes into lower half of prior green body');
+  }
+
+  // Morning / Evening Star (3-candle reversal)
+  const c1 = candles[n - 3];
+  if (prev2 && prev && c1) {
+    const starMidSmall = bodyOf(prev) <= 0.35 * Math.max(bodyOf(prev2), 1e-9);
+    if (prev2.close < prev2.open && starMidSmall && last.close > last.open && last.close >= prev2.open - bodyOf(prev2) * 0.5 && last.close > prev2.close) {
+      add('MORNING_STAR', 'Morning Star', 'BULLISH', 'Candlestick', 'Downtrend + star + strong green reversal');
+    }
+    if (prev2.close > prev2.open && starMidSmall && last.close < last.open && last.close <= prev2.open + bodyOf(prev2) * 0.5 && last.close < prev2.close) {
+      add('EVENING_STAR', 'Evening Star', 'BEARISH', 'Candlestick', 'Uptrend + star + strong red reversal');
+    }
+    // Abandoned baby: doji gapped on both sides
+    const midGapDown = prev.high < prev2.low && last.low > prev.high && prev2.close < prev2.open && last.close > last.open;
+    const midGapUp = prev.low > prev2.high && last.high < prev.low && prev2.close > prev2.open && last.close < last.open;
+    if (midGapDown && isDoji) add('ABANDONED_BABY_BULL', 'Abandoned Baby (Bullish)', 'BULLISH', 'Candlestick', 'Gapped doji between red and green legs');
+    if (midGapUp && isDoji) add('ABANDONED_BABY_BEAR', 'Abandoned Baby (Bearish)', 'BEARISH', 'Candlestick', 'Gapped doji between green and red legs');
+  }
+
+  // Three Black Crows / Three White Soldiers
+  const t3 = candles.slice(-3);
+  if (t3.every((c) => c.close < c.open) && t3[1].close < t3[0].close && t3[2].close < t3[1].close && t3.every((c) => bodyOf(c) / rngOf(c) > 0.45)) {
+    add('THREE_BLACK_CROWS', 'Three Black Crows', 'BEARISH', 'Candlestick', '3 large red candles closing lower each time');
+  }
+  if (t3.every((c) => c.close > c.open) && t3[1].close > t3[0].close && t3[2].close > t3[1].close && t3.every((c) => bodyOf(c) / rngOf(c) > 0.45)) {
+    add('THREE_WHITE_SOLDIERS', 'Three White Soldiers', 'BULLISH', 'Candlestick', '3 large green candles closing higher each time');
+  }
+
+  // Tweezer Bottom / Top & Matching Low/High
+  if (Math.abs(last.low - prev.low) / prev.low <= 0.001 && last.close > last.open && prev.close <= prev.open) {
+    add('TWEEZER_BOTTOM', 'Tweezer Bottom', 'BULLISH', 'Candlestick', 'Equal lows with green rejection');
+  }
+  if (Math.abs(last.high - prev.high) / prev.high <= 0.001 && last.close < last.open && prev.close >= prev.open) {
+    add('TWEEZER_TOP', 'Tweezer Top', 'BEARISH', 'Candlestick', 'Equal highs with red rejection');
+  }
+  if (Math.abs(last.low - prev.low) / prev.low <= 0.001 && last.close < last.open) {
+    add('MATCHING_LOW', 'Matching Low', 'BEARISH', 'Candlestick', 'Equal lows, bearish continuation');
+  }
+  if (Math.abs(last.high - prev.high) / prev.high <= 0.001 && last.close > last.open) {
+    add('MATCHING_HIGH', 'Matching High', 'BULLISH', 'Candlestick', 'Equal highs, bullish continuation');
+  }
+
+  // Tasuki gaps & gapping continuations (last 3 candles: c1, gap candle, engulf candle)
+  if (prev2 && prev) {
+    const gapUp = prev.low > prev2.high;
+    const gapDown = prev.high < prev2.low;
+    if (gapUp && prev2.close > prev2.open && prev.close > prev.open && last.close < last.open && last.close > prev2.high && last.open >= prev.open) {
+      add('UPSIDE_TASUKI_GAP', 'Upside Tasuki Gap', 'BULLISH', 'Candlestick', 'Gap up continuation, red candle does not fill gap');
+    }
+    if (gapDown && prev2.close < prev2.open && prev.close < prev.open && last.close > last.open && last.close < prev2.low && last.open <= prev.open) {
+      add('DOWNSIDE_TASUKI_GAP', 'Downside Tasuki Gap', 'BEARISH', 'Candlestick', 'Gap down continuation, green candle does not fill gap');
+    }
+    // Two black/white gapping: last two same-direction candles gapped apart
+    if (prev.close < prev.open && last.close < last.open && last.high < prev.low) {
+      add('TWO_BLACK_GAPPING', 'Two Black Gapping', 'BEARISH', 'Candlestick', 'Two red candles gapping down (continuation)');
+    }
+    if (prev.close > prev.open && last.close > last.open && last.low > prev.high) {
+      add('TWO_WHITE_GAPPING', 'Two White Gapping', 'BULLISH', 'Candlestick', 'Two green candles gapping up (continuation)');
+    }
+    // Breakaway gap: gap + 2 continuation candles same direction
+    if (gapUp && prev.close > prev.open && last.close > last.open && last.close > prev.close) {
+      add('BULLISH_BREAKAWAY_GAP', 'Bullish Breakaway Gap', 'BULLISH', 'Candlestick', 'Gap up + continuation green candles');
+    }
+    if (gapDown && prev.close < prev.open && last.close < last.open && last.close < prev.close) {
+      add('BEARISH_BREAKAWAY_GAP', 'Bearish Breakaway Gap', 'BEARISH', 'Candlestick', 'Gap down + continuation red candles');
+    }
+  }
+
+  // Three Line Strike (4 candles)
+  if (n >= 4) {
+    const q = candles.slice(-4);
+    const bullStrike = q[0].close < q[0].open && q[1].close < q[0].close && q[2].close < q[1].close && q[3].close > q[3].open && q[3].close >= q[0].open;
+    const bearStrike = q[0].close > q[0].open && q[1].close > q[0].close && q[2].close > q[1].close && q[3].close < q[3].open && q[3].close <= q[0].open;
+    if (bullStrike) add('BULLISH_THREE_LINE_STRIKE', 'Bullish Three Line Strike', 'BULLISH', 'Candlestick', '3 red closes then green engulfs first red open');
+    if (bearStrike) add('BEARISH_THREE_LINE_STRIKE', 'Bearish Three Line Strike', 'BEARISH', 'Candlestick', '3 green closes then red engulfs first green open');
+  }
+
+  // Rising / Falling Three Methods (5 candles)
+  if (n >= 5) {
+    const f = candles.slice(-5);
+    const inside = (arr, lo, hi) => arr.every((c) => c.low >= lo * 0.999 && c.high <= hi * 1.001);
+    if (f[0].close > f[0].open && f.slice(1, 4).every((c) => c.close < c.open) && inside(f.slice(1, 4), f[0].low, f[0].high) && f[4].close > f[4].open && f[4].close > f[0].close) {
+      add('RISING_THREE_METHODS', 'Rising Three Methods', 'BULLISH', 'Candlestick', 'Impulse + 3 small reds inside range + continuation');
+    }
+    if (f[0].close < f[0].open && f.slice(1, 4).every((c) => c.close > c.open) && inside(f.slice(1, 4), f[0].low, f[0].high) && f[4].close < f[4].open && f[4].close < f[0].close) {
+      add('FALLING_THREE_METHODS', 'Falling Three Methods', 'BEARISH', 'Candlestick', 'Impulse + 3 small greens inside range + continuation');
+    }
+  }
+
+  // Expansion breakout: giant range candle closing beyond last 10 extremes
+  if (r >= 1.8 * avgRange(last10) && last.close > hi10 && last.close > last.open) {
+    add('EXPANSION_BREAKOUT_BULL', 'Expansion Breakout ↑', 'BULLISH', 'Price Action', `Range ${((r / lo10) * 100).toFixed(2)}% candle broke 10-candle high (institutional move)`);
+  }
+  if (r >= 1.8 * avgRange(last10) && last.close < lo10 && last.close < last.open) {
+    add('EXPANSION_BREAKOUT_BEAR', 'Expansion Breakout ↓', 'BEARISH', 'Price Action', `Giant red range candle broke 10-candle low`);
+  }
+
+  // Liquidity hunt break: wick through equal highs/lows, strong close back inside
+  if (highs.length >= 2) {
+    const lvl = highs[highs.length - 2].price;
+    const lvl2 = highs[highs.length - 1].price;
+    if (pctDiff(lvl, lvl2) <= 0.35 && last.high > Math.max(lvl, lvl2) && last.close < Math.max(lvl, lvl2) && last.close < last.open && b / r >= 0.4) {
+      add('LIQUIDITY_HUNT_BREAK_BEAR', 'Liquidity Hunt + Break ↓', 'BEARISH', 'Price Action', `Grabbed equal-highs liquidity ${Math.max(lvl, lvl2).toFixed(2)} & rejected`);
+    }
+  }
+  if (lows.length >= 2) {
+    const lvl = lows[lows.length - 2].price;
+    const lvl2 = lows[lows.length - 1].price;
+    if (pctDiff(lvl, lvl2) <= 0.35 && last.low < Math.min(lvl, lvl2) && last.close > Math.min(lvl, lvl2) && last.close > last.open && b / r >= 0.4) {
+      add('LIQUIDITY_HUNT_BREAK_BULL', 'Liquidity Hunt + Break ↑', 'BULLISH', 'Price Action', `Grabbed equal-lows liquidity ${Math.min(lvl, lvl2).toFixed(2)} & rejected`);
+    }
+  }
+
+  // CHoCH: trend character change (break of last swing against prevailing swing trend)
+  if (highs.length >= 2 && lows.length >= 2) {
+    const hPrev = highs[highs.length - 2].price, hLast = highs[highs.length - 1].price;
+    const lPrev = lows[lows.length - 2].price, lLast = lows[lows.length - 1].price;
+    const downTrend = hLast < hPrev && lLast < lPrev;
+    const upTrend = hLast > hPrev && lLast > lPrev;
+    if (downTrend && last.close > hLast && last.close > last.open) add('CHOCH_BULL', 'Change of Character ↑ (CHoCH)', 'BULLISH', 'Price Action', 'Downtrend broken: close above last swing high');
+    if (upTrend && last.close < lLast && last.close < last.open) add('CHOCH_BEAR', 'Change of Character ↓ (CHoCH)', 'BEARISH', 'Price Action', 'Uptrend broken: close below last swing low');
+  }
+
+  // ICT Inversion FVG (IFVG) & Breaker block reversal
+  if (prev2) {
+    const ifvgBullGapLow = prev2.high;
+    const ifvgBullGapHigh = prev.low;
+    const ifvgBearGapHigh = prev2.low;
+    const ifvgBearGapLow = prev.high;
+    if (ifvgBullGapHigh > ifvgBullGapLow && last.close < ifvgBullGapLow && last.close < last.open) {
+      add('INVERSION_FVG_BEAR', 'Inversion FVG ↓ (ICT)', 'BEARISH', 'Price Action', `Closed below bullish FVG ${ifvgBullGapLow.toFixed(2)}–${ifvgBullGapHigh.toFixed(2)} (inverted)`);
+    }
+    if (ifvgBearGapHigh > ifvgBearGapLow && last.close > ifvgBearGapHigh && last.close > last.open) {
+      add('INVERSION_FVG_BULL', 'Inversion FVG ↑ (ICT)', 'BULLISH', 'Price Action', `Closed above bearish FVG ${ifvgBearGapLow.toFixed(2)}–${ifvgBearGapHigh.toFixed(2)} (inverted)`);
+    }
+  }
+  if (highs.length >= 1) {
+    const lvl = highs[highs.length - 1].price;
+    const brokeEarlier = recent.slice(-8, -1).some((c) => c.close > lvl);
+    const engulfBear = detected.some((d) => d.code === 'BEARISH_ENGULFING');
+    if (brokeEarlier && engulfBear && last.close < lvl) add('BREAKER_BEAR', 'Breaker Block Reversal ↓', 'BEARISH', 'Price Action', `Failed breakout above ${lvl.toFixed(2)} + bearish engulfing (breaker)`);
+  }
+  if (lows.length >= 1) {
+    const lvl = lows[lows.length - 1].price;
+    const brokeEarlier = recent.slice(-8, -1).some((c) => c.close < lvl);
+    const engulfBull = detected.some((d) => d.code === 'BULLISH_ENGULFING');
+    if (brokeEarlier && engulfBull && last.close > lvl) add('BREAKER_BULL', 'Breaker Block Reversal ↑', 'BULLISH', 'Price Action', `Failed breakdown below ${lvl.toFixed(2)} + bullish engulfing (breaker)`);
+  }
+
+  // Fib 61.8% confluence reversal on the recent leg
+  {
+    const leg = recent;
+    let troughIdx = 0, peakAfterIdx = -1;
+    for (let i = 0; i < leg.length; i++) if (leg[i].low < leg[troughIdx].low) troughIdx = i;
+    for (let i = troughIdx; i < leg.length; i++) if (peakAfterIdx < 0 || leg[i].high > leg[peakAfterIdx].high) peakAfterIdx = i;
+    if (troughIdx > 2 && peakAfterIdx > troughIdx + 2) {
+      const legHigh = Math.max(...leg.slice(0, troughIdx + 1).map((c) => c.high));
+      const legLow = leg[troughIdx].low;
+      const fib = legLow + 0.618 * (legHigh - legLow);
+      if (last.low <= fib * 1.003 && last.low >= fib * 0.994 && last.close > last.open && last.close > prev.high) {
+        add('FIB_618_REVERSAL_BULL', 'Fib 61.8% Confluence Reversal ↑', 'BULLISH', 'Price Action', `Bounced at 61.8% retracement ${fib.toFixed(2)} (${legLow.toFixed(2)}–${legHigh.toFixed(2)})`);
+      }
+    }
+    let peakIdx = 0, troughAfterIdx = -1;
+    for (let i = 0; i < leg.length; i++) if (leg[i].high > leg[peakIdx].high) peakIdx = i;
+    for (let i = peakIdx; i < leg.length; i++) if (troughAfterIdx < 0 || leg[i].low < leg[troughAfterIdx].low) troughAfterIdx = i;
+    if (peakIdx > 2 && troughAfterIdx > peakIdx + 2) {
+      const legLow2 = Math.min(...leg.slice(0, peakIdx + 1).map((c) => c.low));
+      const legHigh2 = leg[peakIdx].high;
+      const fib2 = legHigh2 - 0.618 * (legHigh2 - legLow2);
+      if (last.high >= fib2 * 0.997 && last.high <= fib2 * 1.006 && last.close < last.open && last.close < prev.low) {
+        add('FIB_618_REVERSAL_BEAR', 'Fib 61.8% Confluence Reversal ↓', 'BEARISH', 'Price Action', `Rejected at 61.8% retracement ${fib2.toFixed(2)}`);
+      }
+    }
+  }
+
+  // Demand / Supply zone retest (rally-base-rally / drop-base-drop style bases)
+  {
+    const scanFrom = Math.max(0, recent.length - 18);
+    for (let end = recent.length - 3; end >= Math.max(scanFrom, 6); end--) {
+      for (const len of [3, 4, 5]) {
+        const start = end - len + 1;
+        if (start < 5) continue;
+        const base = recent.slice(start, end + 1);
+        const bHi = Math.max(...base.map((c) => c.high));
+        const bLo = Math.min(...base.map((c) => c.low));
+        if (bLo <= 0 || ((bHi - bLo) / bLo) * 100 > 0.5) continue;
+        const prevClose5 = recent[start - 5]?.close;
+        const baseClose = base[base.length - 1].close;
+        const impulseIntoBase = prevClose5 ? ((baseClose - prevClose5) / prevClose5) * 100 : 0;
+        const engulfBullNow = detected.some((d) => d.code === 'BULLISH_ENGULFING');
+        const engulfBearNow = detected.some((d) => d.code === 'BEARISH_ENGULFING');
+        if (impulseIntoBase < -0.5 && last.low <= bHi * 1.002 && last.low >= bLo * 0.998 && last.close > last.open && (engulfBullNow || last.close > bHi)) {
+          add('DEMAND_ZONE_RETEST', 'Demand Zone Retest ↑ (RBR/DBR)', 'BULLISH', 'Price Action', `Price returned to demand base ${bLo.toFixed(2)}–${bHi.toFixed(2)} and bounced`);
+        }
+        if (impulseIntoBase > 0.5 && last.high >= bLo * 0.998 && last.high <= bHi * 1.002 && last.close < last.open && (engulfBearNow || last.close < bLo)) {
+          add('SUPPLY_ZONE_RETEST', 'Supply Zone Retest ↓ (RBD/DBD)', 'BEARISH', 'Price Action', `Price returned to supply base ${bLo.toFixed(2)}–${bHi.toFixed(2)} and rejected`);
+        }
+      }
+      if (detected.some((d) => d.code === 'DEMAND_ZONE_RETEST' || d.code === 'SUPPLY_ZONE_RETEST')) break;
+    }
+  }
+
+  // Cup & Handle (loose structural check on last 50)
+  if (recent.length >= 30) {
+    const leftHigh = Math.max(...recent.slice(0, 8).map((c) => c.high));
+    const trough = Math.min(...recent.map((c) => c.low));
+    const rightHigh = Math.max(...recent.slice(-10).map((c) => c.high));
+    const depthPct = ((leftHigh - trough) / leftHigh) * 100;
+    if (pctDiff(leftHigh, rightHigh) <= 1.2 && depthPct >= 3 && depthPct <= 25 && last.close >= rightHigh * 0.998 && last.close > last.open) {
+      add('CUP_AND_HANDLE', 'Cup & Handle', 'BULLISH', 'Chart Pattern', `Rounded base depth ${depthPct.toFixed(1)}%, rim ~${rightHigh.toFixed(2)}`);
+    }
+  }
+
+  // Bullish / Bearish Pennant (pole + converging flag, only if flag not already tagged)
+  if (recent.length >= 18 && !detected.some((d) => d.code === 'BULLISH_FLAG' || d.code === 'BEARISH_FLAG')) {
+    const poleStart2 = recent[recent.length - 18].close;
+    const poleMid2 = recent[recent.length - 10].close;
+    const move2 = ((poleMid2 - poleStart2) / poleStart2) * 100;
+    const pen = recent.slice(-8);
+    const pHi = Math.max(...pen.map((c) => c.high));
+    const pLo = Math.min(...pen.map((c) => c.low));
+    const penRange = pLo > 0 ? ((pHi - pLo) / pLo) * 100 : 99;
+    const firstHalfRange = Math.max(...pen.slice(0, 4).map((c) => c.high)) - Math.min(...pen.slice(0, 4).map((c) => c.low));
+    const secondHalfRange = Math.max(...pen.slice(4).map((c) => c.high)) - Math.min(...pen.slice(4).map((c) => c.low));
+    if (move2 > 1.2 && penRange < 0.9 && secondHalfRange < firstHalfRange && last.close >= pHi * 0.998) {
+      add('BULLISH_PENNANT', 'Bullish Pennant', 'BULLISH', 'Chart Pattern', `Pole +${move2.toFixed(1)}% then contracting pennant breakout`);
+    }
+    if (move2 < -1.2 && penRange < 0.9 && secondHalfRange < firstHalfRange && last.close <= pLo * 1.002) {
+      add('BEARISH_PENNANT', 'Bearish Pennant', 'BEARISH', 'Chart Pattern', `Pole ${move2.toFixed(1)}% then contracting pennant breakdown`);
+    }
+  }
+
+  // ICT Kill Zones by candle timestamp (IST): London 12:30–15:30, New York 18:30–21:30
+  try {
+    const ts = Number(last.timestamp) || 0;
+    if (ts > 0) {
+      const d = new Date(ts < 1e12 ? ts * 1000 : ts);
+      const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d);
+      const hh = Number(parts.find((x) => x.type === 'hour')?.value || 0);
+      const mm = Number(parts.find((x) => x.type === 'minute')?.value || 0);
+      const mins = hh * 60 + mm;
+      if (mins >= 12 * 60 + 30 && mins <= 15 * 60 + 30) add('KILL_ZONE_LONDON', 'Kill Zone: London Open', 'NEUTRAL', 'Time Window', 'High-volatility ICT London kill zone (IST 12:30–15:30)');
+      else if (mins >= 18 * 60 + 30 && mins <= 21 * 60 + 30) add('KILL_ZONE_NEWYORK', 'Kill Zone: New York Open', 'NEUTRAL', 'Time Window', 'High-volatility ICT New York kill zone (IST 18:30–21:30)');
+    }
+  } catch (_) {}
   return detected;
 }
