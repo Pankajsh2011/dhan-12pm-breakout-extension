@@ -31,14 +31,15 @@ export const DEFAULT_MOMENTUM_STOCKS = [
 // Commodity (MCX) future contracts watched with the same 12 PM high/low engine.
 // Fill the REAL near-expiry contract securityId from Dhan scrip master:
 //   https://images.dhan.co/api-data/api-scrip-master.csv  (filter segment MCX_COMM / FUTCOM)
-// securityId 0 = disabled. MCX ids change every expiry month, so never hardcode guesses.
+// securityId 0 = disabled. Ids below were filled from the scrip master on 2026-12-11
+// for the nearest liquid contracts; REFILL them every expiry roll (ids expire with the contract).
 export const COMMODITIES = [
-  { key: 'GOLD', name: 'Gold MCX', securityId: 0, exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
-  { key: 'SILVER', name: 'Silver MCX', securityId: 0, exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
-  { key: 'CRUDEOIL', name: 'Crude Oil MCX', securityId: 0, exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
-  { key: 'NATURALGAS', name: 'Natural Gas MCX', securityId: 0, exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
-  { key: 'COPPER', name: 'Copper MCX', securityId: 0, exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
-  { key: 'ALUMINIUM', name: 'Aluminium MCX', securityId: 0, exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' }
+  { key: 'GOLD', name: 'Gold MCX (GOLDM 05Jan2027)', securityId: 578779, expiry: '2027-01-05', exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
+  { key: 'SILVER', name: 'Silver MCX (SILVER100 31Dec2026)', securityId: 578641, expiry: '2026-12-31', exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
+  { key: 'CRUDEOIL', name: 'Crude Oil MCX (18Dec2026)', securityId: 576264, expiry: '2026-12-18', exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
+  { key: 'NATURALGAS', name: 'Natural Gas MCX (28Dec2026)', securityId: 578249, expiry: '2026-12-28', exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
+  { key: 'COPPER', name: 'Copper MCX (31Dec2026)', securityId: 581714, expiry: '2026-12-31', exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' },
+  { key: 'ALUMINIUM', name: 'Aluminium MCX (31Dec2026)', securityId: 581712, expiry: '2026-12-31', exchangeSegment: 'MCX_COMM', instrument: 'FUTCOM' }
 ];
 
 export const DEFAULT_CONFIG = {

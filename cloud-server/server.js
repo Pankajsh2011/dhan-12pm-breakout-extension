@@ -310,7 +310,7 @@ async function runCloudScan(forcePatterns = false) {
       }
     } catch (_) {}
     try {
-      if (config.fnoEnabled !== false && ist.isMarketOpen && now - (state.lastOptionScanAt || 0) >= 60000) {
+      if (config.fnoEnabled !== false && (ist.isMarketOpen || forcePatterns) && now - (state.lastOptionScanAt || 0) >= 60000) {
         const indexSnap = state.snapshots[config.selectedIndexKey];
         const indexDef = INDICES.find((i) => i.key === config.selectedIndexKey);
         if (indexSnap && indexDef) {
@@ -380,6 +380,8 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, {
       ok: true,
       service: 'dhan-12pm-cloud-signal-server',
+      version: process.env.RENDER_GIT_COMMIT || 'local-dev',
+      features: { fnoOptions: true, commodity: true },
       hasToken: Boolean(config.accessToken),
       lastScanAt: state.lastScanAt,
       lastError: state.lastError

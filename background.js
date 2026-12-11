@@ -374,7 +374,7 @@ async function runMarketScan({ forceIntradayBackfill = false, scanPatterns = fal
       }
     } catch (_) {}
     try {
-      if (config.fnoEnabled !== false && ist.isMarketOpen && now - (state.lastOptionScanAt || 0) >= 60000) {
+      if (config.fnoEnabled !== false && (ist.isMarketOpen || scanPatterns || forceIntradayBackfill) && now - (state.lastOptionScanAt || 0) >= 60000) {
         const indexSnap = state.snapshots[config.selectedIndexKey];
         const indexDef = INDICES.find((i) => i.key === config.selectedIndexKey);
         if (indexSnap && indexDef) {

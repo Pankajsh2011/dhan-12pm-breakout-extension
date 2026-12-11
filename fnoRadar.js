@@ -114,7 +114,8 @@ export function evaluateCommodities({ feed, state, config, ist, now = Date.now()
   const alerts = [];
   const rows = [];
   for (const c of list) {
-    const item = feed?.[c.exchangeSegment]?.[String(c.securityId)];
+    const segFeed = feed?.[c.exchangeSegment] || feed?.MCX_COMM || feed?.M || feed?.MCX;
+    const item = segFeed?.[String(c.securityId)];
     if (!item) continue;
     const ltp = Number(item.last_price);
     if (!Number.isFinite(ltp) || ltp <= 0) continue;
