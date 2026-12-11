@@ -1,0 +1,11 @@
+{
+  "appId": "com.dhan12pm.radar",
+  "appName": "Dhan 12PM Radar",
+  "webDir": "www",
+  "server": { "androidScheme": "https" },
+  "plugins": {
+    "AdMob": {
+      "androidAppId": "ca-app-pub-3940256099942544~3347511713"
+    }
+  }
+}

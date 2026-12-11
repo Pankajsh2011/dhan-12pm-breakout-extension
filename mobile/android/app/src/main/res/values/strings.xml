@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Dhan 12PM Radar</string>
+    <string name="title_activity_main">Dhan 12PM Radar</string>
+    <string name="package_name">com.dhan12pm.radar</string>
+    <string name="custom_url_scheme">com.dhan12pm.radar</string>
+</resources>

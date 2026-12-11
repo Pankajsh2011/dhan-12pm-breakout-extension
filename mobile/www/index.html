@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dhan 12PM Radar</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">📊 Dhan 12PM Radar</div>
+  <div id="statusLine" class="sub">Cloud Sync</div>
+</header>
+
+<main id="content" class="locked-blur">
+  <section class="card">
+    <div class="row-between"><strong id="idxTitle">NIFTY</strong><span id="idxSignal" class="sig-badge sig-WAIT_12PM">Waiting</span></div>
+    <div class="metrics">
+      <div><span>LTP</span><strong id="idxLtp">—</strong></div>
+      <div><span>12PM High</span><strong class="pos" id="idxHigh">—</strong></div>
+      <div><span>12PM Low</span><strong class="neg" id="idxLow">—</strong></div>
+    </div>
+    <div id="patternChips" class="chips"></div>
+  </section>
+
+  <section class="card" id="fnoCard">
+    <div class="row-between"><strong>🎯 F&O Momentum — ATM Options</strong><span id="fnoExpiry" class="sub"></span></div>
+    <div id="fnoBody" class="sub">Waiting first scan…</div>
+  </section>
+
+  <section class="card">
+    <strong>🥇 Commodity (MCX)</strong>
+    <div id="commBody" class="sub">Loading…</div>
+  </section>
+
+  <section class="card">
+    <strong>⚡ High-Momentum Stocks</strong>
+    <div id="stockBody" class="sub">Loading…</div>
+  </section>
+
+  <section class="card">
+    <div class="row-between"><strong>🔔 Latest Signals</strong><button id="btnRefresh" class="btn">⟳ Scan</button></div>
+    <div id="alertsBody" class="sub">No signals yet</div>
+  </section>
+
+  <section class="card">
+    <strong>⚙️ Connection</strong>
+    <label>Cloud Server URL<input id="inpUrl" type="url"></label>
+    <label>Desk Passcode<input id="inpPass" type="password" autocomplete="off"></label>
+    <label>Ad unlock (minutes, 0 = har scan par ad)
+      <input id="inpUnlockMins" type="number" min="0" max="240">
+    </label>
+    <button id="btnSave" class="btn amber">Save & Connect</button>
+    <p class="sub">Token sirf PC 1 (extension) se cloud par push hota hai. Is app me token nahi dalna — sirf URL + passcode.</p>
+  </section>
+  <p class="sub foot">Ye tool sirf technical analysis signals deta hai, financial advice nahi. Trading se pehle apni research karo. Market risk hota hai.</p>
+</main>
+
+<div id="lockOverlay" class="lock">
+  <div class="lock-card">
+    <div class="lock-icon">📺</div>
+    <h2>Live Signals Locked</h2>
+    <p id="lockText">Ek chhota video advert dekho — live index, F&O, commodity signals unlock ho jayenge.</p>
+    <button id="btnWatchAd" class="btn amber big">▶ Video Ad Dekho — Unlock Karo</button>
+    <p id="unlockInfo" class="sub"></p>
+  </div>
+</div>
+
+<div id="adOverlay" class="ad hidden">
+  <div class="ad-box">
+    <div id="adCountdown" class="ad-count">Advertisement</div>
+    <div class="ad-bar-wrap"><div id="adProgress" class="ad-bar"></div></div>
+    <div class="ad-sim">TEST AD — Google test ad. Apna AdMob ID lagane par asli earning hogi.</div>
+    <button id="adClose" class="btn" disabled>Reward Ready ✓</button>
+  </div>
+</div>
+
+<script src="adgate.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
