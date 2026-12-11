@@ -645,5 +645,55 @@ export function detectAllPatterns(candles) {
       }
     }
   }
+  // ── Batch 4: Fresh OB formation, volume momentum, engulfing at S/R, SMC sell combo ──
+  const avgVol10 = last10.reduce((a, c) => a + Number(c.volume || 0), 0) / Math.max(last10.length, 1);
+  // Breakout momentum with volume confirmation
+  if (avgVol10 > 0 && Number(last.volume || 0) >= 1.8 * avgVol10 && last.close > hi10 && last.close > last.open) {
+    add('MOMENTUM_BREAKOUT_BULL', 'Momentum Breakout ↑ (Volume)', 'BULLISH', 'Momentum', `Broke 10-candle high on ${((Number(last.volume) / avgVol10)).toFixed(1)}x volume`);
+  }
+  if (avgVol10 > 0 && Number(last.volume || 0) >= 1.8 * avgVol10 && last.close < lo10 && last.close < last.open) {
+    add('MOMENTUM_BREAKOUT_BEAR', 'Momentum Breakout ↓ (Volume)', 'BEARISH', 'Momentum', `Broke 10-candle low on ${((Number(last.volume) / avgVol10)).toFixed(1)}x volume`);
+  }
+  // Strong momentum surge: 4 of last 5 closes progressing HH/HL with large bodies
+  {
+    const w = candles.slice(-5);
+    const bullRun = w.filter((c) => c.close > c.open).length >= 4 && w[4].close > w[0].close && bodyOf(w[4]) / rngOf(w[4]) >= 0.6;
+    const bearRun = w.filter((c) => c.close < c.open).length >= 4 && w[4].close < w[0].close && bodyOf(w[4]) / rngOf(w[4]) >= 0.6;
+    if (bullRun) add('MOMENTUM_SURGE_BULL', 'Strong Bullish Momentum', 'BULLISH', 'Momentum', '4/5 green candles, strong follow-through body');
+    if (bearRun) add('MOMENTUM_SURGE_BEAR', 'Strong Bearish Momentum', 'BEARISH', 'Momentum', '4/5 red candles, strong follow-through body');
+  }
+  // Fresh Order Block formation: displacement candle leaves opposite candle as new OB
+  if (r >= 1.8 * avgRange(last10) && b / r >= 0.65) {
+    if (last.close > last.open && prev.close < prev.open) {
+      add('FRESH_OB_BULL', 'Fresh Bullish OB Formed', 'BULLISH', 'Price Action', `Displacement green off last red candle zone ${prev.low.toFixed(2)}–${prev.high.toFixed(2)} (demand OB)`);
+    }
+    if (last.close < last.open && prev.close > prev.open) {
+      add('FRESH_OB_BEAR', 'Fresh Bearish OB Formed', 'BEARISH', 'Price Action', `Displacement red off last green candle zone ${prev.low.toFixed(2)}–${prev.high.toFixed(2)} (supply OB)`);
+    }
+  }
+  // Engulfing exactly at key swing support / resistance
+  {
+    const swingLo = lows.length ? Math.min(...recent.map((c) => c.low)) : lo10;
+    const swingHi = highs.length ? Math.max(...recent.map((c) => c.high)) : hi10;
+    if (detected.some((d) => d.code === 'BULLISH_ENGULFING') && last.low <= swingLo * 1.003) {
+      add('ENGULF_AT_SUPPORT_BULL', 'Engulfing at Support ↑', 'BULLISH', 'Candlestick', `Bullish engulfing right at swing support ${swingLo.toFixed(2)}`);
+    }
+    if (detected.some((d) => d.code === 'BEARISH_ENGULFING') && last.high >= swingHi * 0.997) {
+      add('ENGULF_AT_RESISTANCE_BEAR', 'Engulfing at Resistance ↓', 'BEARISH', 'Candlestick', `Bearish engulfing right at swing resistance ${swingHi.toFixed(2)}`);
+    }
+  }
+  // Fresh supply sell combo: momentum shift (CHoCH/breaker) + supply-zone rejection
+  {
+    const shiftBear = detected.some((d) => ['CHOCH_BEAR', 'BREAKER_BEAR', 'INVERSION_FVG_BEAR'].includes(d.code));
+    const supplyRej = detected.some((d) => ['SUPPLY_ZONE_RETEST', 'SUPPLY_OB_RETEST', 'ENGULF_AT_RESISTANCE_BEAR'].includes(d.code));
+    if (shiftBear && supplyRej && last.close < last.open) {
+      add('FRESH_SUPPLY_SELL', 'Fresh Supply — Sell Setup ↓', 'BEARISH', 'SMC Checklist', 'Momentum shift + retrace into fresh supply OB + bearish rejection (sell on confirmation)');
+    }
+    const shiftBull = detected.some((d) => ['CHOCH_BULL', 'BREAKER_BULL', 'INVERSION_FVG_BULL'].includes(d.code));
+    const demandRej = detected.some((d) => ['DEMAND_ZONE_RETEST', 'ENGULF_AT_SUPPORT_BULL'].includes(d.code));
+    if (shiftBull && demandRej && last.close > last.open) {
+      add('FRESH_DEMAND_BUY', 'Fresh Demand — Buy Setup ↑', 'BULLISH', 'SMC Checklist', 'Momentum shift + retrace into fresh demand OB + bullish rejection (buy on confirmation)');
+    }
+  }
   return detected;
 }
