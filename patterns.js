@@ -35,6 +35,65 @@ function pctDiff(a, b) {
   return (Math.abs(a - b) / b) * 100;
 }
 
+
+/** Build Entry/SL/T1/T2/RR plan for a directional pattern on the last candle. */
+function buildTradePlan(candles, bias) {
+  const n = candles.length;
+  const last = candles[n - 1];
+  const entry = Number(last.close);
+  if (!entry || entry <= 0) return null;
+  const win = candles.slice(Math.max(0, n - 16), n - 1);
+  if (win.length < 5) return null;
+  const f2 = (x) => Math.round(x * 100) / 100;
+  if (bias === 'BULLISH') {
+    const sl = Math.min(...win.map((c) => c.low), last.low) * 0.999;
+    const risk = entry - sl;
+    if (risk <= 0) return null;
+    const resist = Math.max(...win.map((c) => c.high));
+    const t1 = resist > entry && resist - entry >= 0.8 * risk ? resist : entry + 1.5 * risk;
+    const t2 = Math.max(entry + 2.5 * risk, t1 + risk);
+    return { entry: f2(entry), sl: f2(sl), target1: f2(t1), target2: f2(t2), rr: Math.round(((t1 - entry) / risk) * 100) / 100 };
+  }
+  if (bias === 'BEARISH') {
+    const sl = Math.max(...win.map((c) => c.high), last.high) * 1.001;
+    const risk = sl - entry;
+    if (risk <= 0) return null;
+    const support = Math.min(...win.map((c) => c.low));
+    const t1 = support < entry && entry - support >= 0.8 * risk ? support : entry - 1.5 * risk;
+    const t2 = Math.min(entry - 2.5 * risk, t1 - risk);
+    return { entry: f2(entry), sl: f2(sl), target1: f2(t1), target2: f2(t2), rr: Math.round(((entry - t1) / risk) * 100) / 100 };
+  }
+  return null;
+}
+
+/**
+ * Evaluate open-trade exit from latest price extremes.
+ * trade: { side:'BULLISH'|'BEARISH', entry, sl, target1, target2, t1Hit? }
+ * px: { ltp, high, low } for the latest candle/scan.
+ */
+export function evaluateTradeExit(trade, px) {
+  const { ltp, high, low } = px;
+  const f2 = (x) => Math.round(x * 100) / 100;
+  if (trade.side === 'BULLISH') {
+    if (low <= trade.sl) {
+      return trade.sl >= trade.entry
+        ? { action: 'EXIT_BE', label: 'Exit: Breakeven (SL→Entry)', bias: 'BULLISH', detail: `Price hit trailed SL ₹${f2(trade.sl)} after T1 — exit at breakeven, profit locked only if T1 booked.` }
+        : { action: 'EXIT_SL', label: 'Exit: Stoploss Hit', bias: 'BEARISH', detail: `SL ₹${f2(trade.sl)} hit (entry ₹${f2(trade.entry)}) — exit trade.` };
+    }
+    if (high >= trade.target2) return { action: 'EXIT_T2', label: 'Exit: Target 2 Hit', bias: 'BULLISH', detail: `Target 2 ₹${f2(trade.target2)} hit — book full profit, exit.` };
+    if (high >= trade.target1 && !trade.t1Hit) return { action: 'T1_HIT', label: 'Target 1 Hit — Trail SL to Entry', bias: 'BULLISH', newSl: trade.entry, t1Hit: true, detail: `T1 ₹${f2(trade.target1)} hit — book partial profit, SL trailed to entry ₹${f2(trade.entry)}.` };
+  } else if (trade.side === 'BEARISH') {
+    if (high >= trade.sl) {
+      return trade.sl <= trade.entry
+        ? { action: 'EXIT_BE', label: 'Exit: Breakeven (SL→Entry)', bias: 'BEARISH', detail: `Price hit trailed SL ₹${f2(trade.sl)} after T1 — exit at breakeven.` }
+        : { action: 'EXIT_SL', label: 'Exit: Stoploss Hit', bias: 'BULLISH', detail: `SL ₹${f2(trade.sl)} hit (entry ₹${f2(trade.entry)}) — exit trade.` };
+    }
+    if (low <= trade.target2) return { action: 'EXIT_T2', label: 'Exit: Target 2 Hit', bias: 'BEARISH', detail: `Target 2 ₹${f2(trade.target2)} hit — book full profit, exit.` };
+    if (low <= trade.target1 && !trade.t1Hit) return { action: 'T1_HIT', label: 'Target 1 Hit — Trail SL to Entry', bias: 'BEARISH', newSl: trade.entry, t1Hit: true, detail: `T1 ₹${f2(trade.target1)} hit — book partial profit, SL trailed to entry ₹${f2(trade.entry)}.` };
+  }
+  return { action: 'HOLD' };
+}
+
 export function detectAllPatterns(candles) {
   if (!Array.isArray(candles) || candles.length < 12) return [];
 
@@ -46,7 +105,11 @@ export function detectAllPatterns(candles) {
 
   const add = (code, label, bias, category, detail) => {
     if (!detected.some((d) => d.code === code)) {
-      detected.push({ code, label, bias, category, detail, price: last.close });
+      const plan = bias === 'BULLISH' || bias === 'BEARISH' ? buildTradePlan(candles, bias) : null;
+      const planText = plan
+        ? ` | 🎯 Entry ₹${plan.entry} SL ₹${plan.sl} T1 ₹${plan.target1} T2 ₹${plan.target2} RR 1:${plan.rr}`
+        : '';
+      detected.push({ code, label, bias, category, detail: detail + planText, price: last.close, ...(plan ? { plan } : {}) });
     }
   };
 

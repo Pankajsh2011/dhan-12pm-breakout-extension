@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { INDICES, DEFAULT_MOMENTUM_STOCKS, DEFAULT_CONFIG, COMMODITIES } from '../instruments.js';
 import { fetchMarketOhlc, fetchIntradayCandles, getIstTimeInfo } from '../dhanApi.js';
 import { evaluateInstrumentSignal } from '../detector.js';
-import { detectAllPatterns } from '../patterns.js';
+import { detectAllPatterns, evaluateTradeExit } from '../patterns.js';
 import { evaluateOptionMomentum, evaluateCommodities, scanSelectedIndexOptions } from '../fnoRadar.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -350,6 +350,47 @@ async function runCloudScan(forcePatterns = false) {
               }
             }
           }
+        }
+      }
+    } catch (_) {}
+
+    // Trade-plan exits: register pattern trades, emit SL/T1/BE exit alerts
+    try {
+      state.activeTrades ||= {};
+      for (const [sym, tr] of Object.entries(state.activeTrades)) {
+        const snap = state.snapshots[sym];
+        if (!snap) continue;
+        const ex = evaluateTradeExit(tr, { ltp: snap.ltp, high: snap.ohlc?.high ?? snap.ltp, low: snap.ohlc?.low ?? snap.ltp });
+        if (ex.t1Hit) tr.t1Hit = true;
+        if (ex.newSl) tr.sl = ex.newSl;
+        if (ex.action && ex.action !== 'HOLD') {
+          newAlerts.push({
+            id: `${sym}-EXIT-${ex.action}-${now}`,
+            symbol: sym,
+            name: tr.patternLabel || sym,
+            type: 'TRADE_EXIT',
+            signal: ex.action,
+            signalLabel: ex.label,
+            detail: ex.detail,
+            bias: ex.bias,
+            ltp: snap.ltp,
+            high12: snap.high12,
+            low12: snap.low12,
+            timestamp: now
+          });
+          if (ex.action !== 'T1_HIT') delete state.activeTrades[sym];
+        }
+      }
+      for (const snap of Object.values(state.snapshots)) {
+        const sym = snap.symbol;
+        if (!sym || state.activeTrades[sym] || !Array.isArray(snap.patterns)) continue;
+        const pat = snap.patterns.find((x) => x.plan && (x.bias === 'BULLISH' || x.bias === 'BEARISH'));
+        if (pat) {
+          state.activeTrades[sym] = {
+            side: pat.bias, patternCode: pat.code, patternLabel: pat.label,
+            entry: pat.plan.entry, sl: pat.plan.sl, target1: pat.plan.target1, target2: pat.plan.target2,
+            rr: pat.plan.rr, t1Hit: false, createdAt: now
+          };
         }
       }
     } catch (_) {}
