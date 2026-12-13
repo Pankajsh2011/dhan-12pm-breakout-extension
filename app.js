@@ -1,5 +1,6 @@
 import { INDICES, DEFAULT_CONFIG } from './instruments.js';
 import { getIstTimeInfo } from './dhanApi.js';
+import { fetchCryptoTickers, analyzeCoin } from './crypto.js';
 
 const root = document.getElementById('app');
 
@@ -12,6 +13,10 @@ let pollTimer = null;
 let isScanning = false;
 let lastAlertCountSeen = 0;
 let cloudPushMsg = '';
+let cryptoState = { loading: false, error: '', rows: [], search: '', selected: 'BTCUSDT', analysis: null, analysisLoading: false, updatedAt: 0 };
+let cryptoTimer = null;
+let detail = null; // { type:'crypto'|'stock', sym, loading, tfs:{}, activeTf, error }
+const CRYPTO_TFS = ['1s','1m','3m','5m','15m','30m','1h','2h','4h','6h','8h','12h','1d','3d','1w','1M'];
 
 function playChime(isBullish) {
   if (!config.soundEnabled) return;
@@ -112,6 +117,220 @@ function restartLivePolling() {
   }, ms);
 }
 
+
+function fmtUsd(n) {
+  if (!Number.isFinite(Number(n))) return '—';
+  const v = Number(n);
+  return '$' + v.toLocaleString('en-US', { maximumFractionDigits: v >= 1 ? 2 : v >= 0.01 ? 4 : 6 });
+}
+function fmtVol(n) {
+  const v = Number(n) || 0;
+  if (v >= 1e9) return '$' + (v / 1e9).toFixed(2) + 'B';
+  if (v >= 1e6) return '$' + (v / 1e6).toFixed(1) + 'M';
+  return '$' + v.toFixed(0);
+}
+function renderCryptoSection() {
+  const rows = cryptoState.rows.filter(r => !cryptoState.search || r.symbol.toLowerCase().includes(cryptoState.search.toLowerCase()));
+  const a = cryptoState.analysis;
+  const biasCls = a && /BULL/.test(a.bias) ? 'pos' : a && /BEAR/.test(a.bias) ? 'neg' : '';
+  return `
+    <div class="card">
+      <div class="row-between">
+        <div><strong>🪙 Crypto — Live Market</strong> <span class="sub">Binance public API · No key needed${cryptoState.updatedAt ? ' · ' + new Date(cryptoState.updatedAt).toLocaleTimeString() : ''}</span></div>
+        <button class="btn primary" id="btnCryptoRefresh">${cryptoState.loading ? '⏳...' : '⟳ Refresh'}</button>
+      </div>
+      ${cryptoState.error ? `<div class="error-banner"><span>⚠️ ${cryptoState.error}</span></div>` : ''}
+      <div style="margin:8px 0;"><input id="cryptoSearch" class="inp" placeholder="Search coin… e.g. BTC, SOL, DOGE" value="${cryptoState.search}" style="width:100%;" /></div>
+      ${a?.tradePlan ? `
+      <div style="margin-top:8px;padding:8px;border:1px solid var(--border);border-radius:8px;">
+        <strong>🎯 Trade Plan (${a.tradePlan.source === 'pattern' ? 'Pattern: ' + a.tradePlan.pattern : 'Indicator fallback'})</strong>
+        <span class="sub">Bias: </span><span class="${a.tradePlan.bias === 'BULLISH' ? 'pos' : 'neg'}" style="font-weight:800;">${a.tradePlan.bias}</span>
+        ${a.patterns?.length ? '<div style="margin-top:4px;">' + a.patterns.slice(0,6).map(p => `<span class="pat-chip ${p.bias === 'BULLISH' ? 'BULLISH' : p.bias === 'BEARISH' ? 'BEARISH' : ''}" title="${p.detail || ''}">${p.label}</span>`).join('') + '</div>' : ''}
+        <div class="metrics-grid" style="margin-top:6px;">
+          <div class="metric"><div class="label">Entry</div><div class="val" style="font-size:16px;">${fmtUsd(a.tradePlan.entry)}</div></div>
+          <div class="metric"><div class="label">Stop Loss</div><div class="val neg" style="font-size:16px;">${fmtUsd(a.tradePlan.sl)}</div><div class="mini sub">${(((a.tradePlan.entry - a.tradePlan.sl) / a.tradePlan.entry) * 100).toFixed(2)}% risk</div></div>
+          <div class="metric"><div class="label">Target 1</div><div class="val pos" style="font-size:16px;">${fmtUsd(a.tradePlan.target1)}</div><div class="mini sub">RR ${a.tradePlan.rr}</div></div>
+          <div class="metric"><div class="label">Target 2</div><div class="val pos" style="font-size:16px;">${fmtUsd(a.tradePlan.target2)}</div><div class="mini sub">Full exit</div></div>
+        </div>
+        <div class="sub">Exit rule: T1 hit → SL entry par trail karo · T2 hit → full exit · SL hit → exit. (Same rule engine as stock patterns)</div>
+      </div>` : ''}
+      ${a ? `
+      <div class="metrics-grid">
+        <div class="metric"><div class="label">${a.symbol} (${a.interval})</div><div class="val">${fmtUsd(a.price)}</div><div class="mini ${biasCls}" style="font-weight:800;">${a.bias} · Score ${a.score}</div></div>
+        <div class="metric"><div class="label">RSI(14)</div><div class="val">${a.rsi != null ? a.rsi.toFixed(1) : '—'}</div><div class="mini sub">EMA20 ${fmtUsd(a.ema20)} · EMA50 ${fmtUsd(a.ema50)}</div></div>
+        <div class="metric"><div class="label">Support / Resistance</div><div class="val" style="font-size:15px;">${fmtUsd(a.support)} / ${fmtUsd(a.resistance)}</div><div class="mini sub">-${a.distSupportPct.toFixed(1)}% · +${a.distResistancePct.toFixed(1)}%</div></div>
+        <div class="metric"><div class="label">VWAP · ATR%</div><div class="val" style="font-size:15px;">${fmtUsd(a.vwap)} · ${a.atrPct.toFixed(2)}%</div><div class="mini sub">MACD hist ${a.macdHist >= 0 ? '+' : ''}${a.macdHist.toFixed(2)} · EMA200 ${fmtUsd(a.ema200)}</div></div>
+      </div>` : (cryptoState.analysisLoading ? '<div class="sub">Analysis loading…</div>' : '<div class="sub">Kisi coin par click karo — RSI, EMA, MACD, VWAP, Support/Resistance analysis ayega.</div>')}
+    </div>
+    <div class="card">
+      <div class="sub" style="font-weight:700;margin-bottom:6px;">Top USDT Pairs by 24h Volume (${rows.length}) — click row for analysis</div>
+      ${rows.length ? `<table class="tbl"><thead><tr><th>#</th><th>Coin</th><th>Price</th><th>24h %</th><th>24h Volume</th></tr></thead><tbody>
+        ${rows.map((r, i) => `<tr data-crypto-sym="${r.symbol}" style="cursor:pointer;${r.symbol === cryptoState.selected ? 'background:rgba(198,92,46,.12);' : ''}"><td>${i + 1}</td><td><strong>${r.base}</strong><span class="sub">/USDT</span></td><td>${fmtUsd(r.price)}</td><td class="${r.changePct >= 0 ? 'pos' : 'neg'}">${r.changePct >= 0 ? '+' : ''}${r.changePct.toFixed(2)}%</td><td>${fmtVol(r.volume)}</td></tr>`).join('')}
+      </tbody></table>` : '<div class="sub">Coins load ho rahe hain… Crypto tab khulte hi auto-load hoga.</div>'}
+    </div>`;
+}
+
+async function loadCrypto(withAnalysis = true) {
+  if (cryptoState.loading) return;
+  cryptoState.loading = true; cryptoState.error = '';
+  if (activeTab === 'crypto') render();
+  try {
+    cryptoState.rows = await fetchCryptoTickers(120);
+    cryptoState.updatedAt = Date.now();
+    if (withAnalysis) {
+      cryptoState.analysisLoading = true;
+      try { cryptoState.analysis = await analyzeCoin(cryptoState.selected); } catch (e) { cryptoState.analysis = null; }
+      cryptoState.analysisLoading = false;
+    }
+  } catch (e) { cryptoState.error = 'Crypto API unreachable: ' + e.message; }
+  cryptoState.loading = false;
+  if (activeTab === 'crypto') render();
+}
+
+
+function openCryptoDetail(sym) {
+  cryptoState.selected = sym;
+  detail = { type: 'crypto', sym, loading: true, tfs: {}, activeTf: '1h', error: '' };
+  render();
+  (async () => {
+    for (const tf of [detail.activeTf]) {
+      try { detail.tfs[tf] = await analyzeCoin(sym, tf); }
+      catch (e) { detail.tfs[tf] = { error: e.message }; }
+      if (detail && detail.sym === sym) render();
+    }
+    const snap = cryptoState.rows.find(r => r.symbol === sym);
+    if (detail) { detail.loading = false; detail.ticker = snap || null; render(); }
+  })();
+}
+function openStockDetail(sym) {
+  const snaps = radarState?.snapshots || {};
+  const snap = Object.values(snaps).find(x => x.symbol === sym) || snaps[sym] || null;
+  detail = { type: 'stock', sym, loading: false, snap };
+  render();
+}
+function closeDetail() { detail = null; render(); }
+
+function planBox(plan, fmt) {
+  if (!plan) return '<div class="sub">Is time koi directional pattern nahi mila — koi trade plan nahi.</div>';
+  const riskPct = plan.entry ? Math.abs(((plan.entry - plan.sl) / plan.entry) * 100) : 0;
+  return `<div class="metrics-grid" style="margin-top:6px;">
+    <div class="metric"><div class="label">Entry</div><div class="val" style="font-size:16px;">${fmt(plan.entry)}</div></div>
+    <div class="metric"><div class="label">Stop Loss</div><div class="val neg" style="font-size:16px;">${fmt(plan.sl)}</div><div class="mini sub">${riskPct.toFixed(2)}% risk</div></div>
+    <div class="metric"><div class="label">Target 1</div><div class="val pos" style="font-size:16px;">${fmt(plan.target1)}</div><div class="mini sub">RR ${plan.rr}</div></div>
+    <div class="metric"><div class="label">Target 2</div><div class="val pos" style="font-size:16px;">${fmt(plan.target2)}</div><div class="mini sub">Full exit</div></div>
+  </div>
+  <div class="sub">Exit rule: T1 hit → SL entry par trail · T2 hit → full exit · SL hit → exit.</div>`;
+}
+
+function rsiGauge(rsi) {
+  if (rsi == null || !Number.isFinite(rsi)) return '';
+  const clamped = Math.max(0, Math.min(100, rsi));
+  const zone = rsi >= 70 ? 'Overbought' : rsi <= 30 ? 'Oversold' : 'Neutral';
+  const color = rsi >= 70 ? '#f87171' : rsi <= 30 ? '#34d399' : '#fbbf24';
+  return `<div style="margin-top:6px;"><div class="row-between"><span class="sub">RSI(14) Gauge</span><strong style="color:${color};">${rsi.toFixed(1)} · ${zone}</strong></div>
+  <div style="height:10px;border-radius:5px;background:linear-gradient(90deg,#34d399 0%,#a3e635 30%,#fbbf24 50%,#fb923c 70%,#f87171 100%);position:relative;margin-top:3px;">
+  <div style="position:absolute;left:calc(${clamped}% - 2px);top:-3px;width:4px;height:16px;background:#fff;border:1px solid #000;border-radius:2px;"></div></div></div>`;
+}
+
+function tfAnalysisCard(a, fmt) {
+  if (!a) return '<div class="sub">Loading…</div>';
+  if (a.error) return `<div class="sub">⚠️ ${a.error}</div>`;
+  const biasCls = /BULL/.test(a.bias) ? 'pos' : /BEAR/.test(a.bias) ? 'neg' : '';
+  return `
+    <div class="metrics-grid" style="margin-top:8px;">
+      <div class="metric"><div class="label">Bias · Score</div><div class="val ${biasCls}" style="font-size:15px;">${a.bias} · ${a.score}</div><div class="mini sub">Price ${fmt(a.price)}</div></div>
+      <div class="metric"><div class="label">EMA 20 / 50 / 200</div><div class="val" style="font-size:13px;">${fmt(a.ema20)} / ${fmt(a.ema50)} / ${fmt(a.ema200)}</div><div class="mini sub">Trend stack ${a.ema20 > a.ema50 && a.ema50 > a.ema200 ? '🟢 Bullish stack' : a.ema20 < a.ema50 && a.ema50 < a.ema200 ? '🔴 Bearish stack' : '⚪ Mixed'}</div></div>
+      <div class="metric"><div class="label">Support</div><div class="val neg" style="font-size:15px;">${fmt(a.support)}</div><div class="mini sub">-${a.distSupportPct.toFixed(1)}% neeche</div></div>
+      <div class="metric"><div class="label">Resistance</div><div class="val pos" style="font-size:15px;">${fmt(a.resistance)}</div><div class="mini sub">+${a.distResistancePct.toFixed(1)}% upar</div></div>
+      <div class="metric"><div class="label">VWAP · ATR%</div><div class="val" style="font-size:15px;">${fmt(a.vwap)} · ${a.atrPct.toFixed(2)}%</div><div class="mini sub">Price VWAP ${a.price > a.vwap ? 'ke upar' : 'ke neeche'}</div></div>
+      <div class="metric"><div class="label">MACD Histogram</div><div class="val ${a.macdHist >= 0 ? 'pos' : 'neg'}" style="font-size:15px;">${a.macdHist >= 0 ? '+' : ''}${a.macdHist.toFixed(2)}</div><div class="mini sub">${a.macdHist >= 0 ? 'Bullish momentum' : 'Bearish momentum'}</div></div>
+    </div>
+    ${rsiGauge(a.rsi)}
+    ${a.spark && a.spark.length > 5 ? `<div style="margin-top:8px;"><div class="sub" style="font-weight:700;">Price Chart (last 60 candles, EMA20 line)</div><canvas id="tfSpark" width="520" height="140" style="width:100%;height:140px;background:rgba(0,0,0,.25);border-radius:8px;"></canvas></div>` : ''}
+    ${a.patterns && a.patterns.length ? '<div style="margin-top:8px;">' + a.patterns.slice(0, 8).map(pp => `<span class="pat-chip ${pp.bias === 'BULLISH' ? 'BULLISH' : pp.bias === 'BEARISH' ? 'BEARISH' : ''}" title="${pp.detail || ''}">${pp.label}</span>`).join('') + '</div>' : '<div class="sub" style="margin-top:6px;">Is timeframe par koi pattern nahi mila.</div>'}
+    <div style="margin-top:8px;"><strong>🎯 Trade Plan</strong> <span class="sub">${a.tradePlan ? `${a.tradePlan.pattern} · ${a.tradePlan.source}` : ''}</span></div>
+    ${planBox(a.tradePlan, fmt)}`;
+}
+
+function renderDetailModal() {
+  if (!detail) return '';
+  let title = '', body = '';
+  if (detail.type === 'crypto') {
+    const tk = detail.ticker || cryptoState.rows.find(r => r.symbol === detail.sym);
+    const tf = detail.activeTf || '1h';
+    const a = detail.tfs[tf];
+    title = `🪙 ${detail.sym}`;
+    body += `<div class="card" style="margin:0;padding:10px;">
+      <div class="row-between">
+        <div><div style="font-size:22px;font-weight:800;">${tk ? fmtUsd(tk.price) : (a && !a.error ? fmtUsd(a.price) : '—')}</div>
+        ${tk ? `<div class="${tk.changePct >= 0 ? 'pos' : 'neg'}" style="font-weight:700;">${tk.changePct >= 0 ? '+' : ''}${tk.changePct.toFixed(2)}% <span class="sub">(24h)</span></div>` : ''}</div>
+        <div style="display:flex;gap:4px;">
+          <button class="btn" id="btnCopyPlan">📋 Copy Plan</button>
+          <button class="btn primary" id="btnDetailRefresh">⟳</button>
+        </div>
+      </div>
+      ${tk ? `<div class="sub">24h High ${fmtUsd(tk.high)} · Low ${fmtUsd(tk.low)} · Volume ${fmtVol(tk.volume)}</div>` : ''}
+      <div style="display:flex;gap:4px;margin-top:10px;overflow-x:auto;padding-bottom:2px;">
+        ${CRYPTO_TFS.map(x => `<button class="idx-btn ${x === tf ? 'active' : ''}" data-tf="${x}" style="flex:0 0 auto;">${x}${detail.tfs[x] && detail.tfs[x].bias ? '·' + detail.tfs[x].bias.split(' ')[0] : ''}</button>`).join('')}
+      </div>
+      <div class="sub">Saare timeframes: 1s → 1M · tab click par us TF ka analysis live load hota hai</div>
+      ${tfAnalysisCard(a, fmtUsd)}
+    </div>`;
+  } else {
+    const sn = Object.values(radarState?.snapshots || {}).find(x => x.symbol === detail.sym) || detail.snap;
+    if (sn) detail.snap = sn;
+    title = `📈 ${detail.sym}`;
+    if (!sn) body = '<div class="sub">Snapshot nahi mila — Scan karke dobara kholo.</div>';
+    else {
+      const rows = [['LTP', '₹' + formatNum(sn.ltp)], ['Change', `${sn.changePct >= 0 ? '+' : ''}${(sn.changePct || 0).toFixed(2)}%`], ['12PM High', '₹' + formatNum(sn.high12)], ['12PM Low', '₹' + formatNum(sn.low12)], ['Type / Group', `${sn.type || 'STOCK'} · ${sn.indexGroup || '—'}`], ['Index Aligned', sn.indexAlignedSignal ? '🎯 Yes' : 'No']];
+      body = `<div class="sub" style="font-weight:700;">Pattern Timeframe (Dhan candles):</div>
+        <div style="display:flex;gap:4px;margin:4px 0 8px;">${['5','15','25'].map(x => `<button class="idx-btn ${String(config.patternInterval || '5') === x ? 'active' : ''}" data-stock-tf="${x}" style="flex:1;">${x}m${String(config.patternInterval || '5') === x ? ' · active' : ''}</button>`).join('')}</div>
+      <div class="card" style="margin:0;padding:10px;">
+        <div class="row-between"><div><div style="font-size:22px;font-weight:800;">₹${formatNum(sn.ltp)}</div>
+        <div class="${sn.changePct >= 0 ? 'pos' : 'neg'}" style="font-weight:700;">${sn.changePct >= 0 ? '+' : ''}${(sn.changePct || 0).toFixed(2)}% <span class="sub">· ${sn.signalLabel || sn.signal}</span></div></div>
+        <button class="btn" id="btnCopyPlan">📋 Copy Plan</button></div>
+        <div class="metrics-grid" style="margin-top:8px;">${rows.map(([k, v]) => `<div class="metric"><div class="label">${k}</div><div class="val" style="font-size:14px;">${v}</div></div>`).join('')}</div>`;
+      if (sn.patterns && sn.patterns.length) {
+        const sel = Math.min(detail.selPattern || 0, sn.patterns.length - 1);
+        body += `<div style="margin-top:10px;"><strong>Patterns — chip par click karke plan dekho:</strong><div style="margin-top:4px;">` +
+          sn.patterns.map((pp, i) => `<button class="pat-chip ${pp.bias} ${i === sel ? 'active' : ''}" data-pat-idx="${i}" style="${i === sel ? 'outline:2px solid currentColor;' : ''}" title="${pp.detail || ''}">${pp.label}</button>`).join('') + '</div></div>';
+        const withPlan = sn.patterns[sel] && sn.patterns[sel].plan ? sn.patterns[sel] : sn.patterns.find(pp => pp.plan);
+        if (withPlan) body += `<div style="margin-top:8px;"><strong>🎯 Trade Plan — ${withPlan.label} (${withPlan.bias})</strong></div>` + planBox(withPlan.plan, (x) => '₹' + formatNum(x));
+        else body += '<div class="sub" style="margin-top:6px;">In patterns ke paas abhi trade plan nahi hai.</div>';
+      } else body += '<div class="sub" style="margin-top:8px;">Is stock par abhi koi pattern detect nahi hua (Patterns scan ke baad dikhega).</div>';
+      body += '</div>';
+    }
+  }
+  return `<div class="detail-overlay" id="detailOverlay"><div class="detail-box">
+    <div class="row-between"><strong>${title} — Interactive Card</strong><button class="btn danger" id="btnDetailClose">✕ Close</button></div>
+    <div style="margin-top:8px;">${body}</div>
+  </div></div>`;
+}
+
+function drawSparkline() {
+  const cv = document.getElementById('tfSpark');
+  if (!cv || !detail || detail.type !== 'crypto') return;
+  const a = detail.tfs[detail.activeTf || '1h'];
+  if (!a || !a.spark || a.spark.length < 2) return;
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height, pad = 8;
+  const all = a.spark.concat(a.sparkEma20 || []);
+  const min = Math.min(...all), max = Math.max(...all), range = (max - min) || 1;
+  const X = i => pad + (i / (a.spark.length - 1)) * (W - 2 * pad);
+  const Y = v => H - pad - ((v - min) / range) * (H - 2 * pad);
+  ctx.clearRect(0, 0, W, H);
+  // grid
+  ctx.strokeStyle = 'rgba(255,255,255,.08)'; ctx.lineWidth = 1;
+  for (let i = 1; i < 4; i++) { const y = (H / 4) * i; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  // EMA20 line
+  if (a.sparkEma20) { ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2; ctx.beginPath(); a.sparkEma20.forEach((v, i) => i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v))); ctx.stroke(); }
+  // price line + fill
+  ctx.beginPath(); a.spark.forEach((v, i) => i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)));
+  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.lineTo(X(a.spark.length - 1), H); ctx.lineTo(X(0), H); ctx.closePath();
+  ctx.fillStyle = 'rgba(56,189,248,.15)'; ctx.fill();
+}
+
 function renderPatternChips(patterns) {
   if (!Array.isArray(patterns) || patterns.length === 0) return '';
   return `<div>${patterns.map((p) => `<span class="pat-chip ${p.bias}" title="${p.detail || ''}">${p.label}</span>`).join('')}</div>`;
@@ -173,9 +392,11 @@ function render() {
       <button class="tab ${activeTab === 'radar' ? 'active' : ''}" data-tab="radar">📡 Live Radar</button>
       <button class="tab ${activeTab === 'signals' ? 'active' : ''}" data-tab="signals">🔔 Signals (${alerts.length})</button>
       <button class="tab ${activeTab === 'settings' ? 'active' : ''}" data-tab="settings">⚙️ API &amp; Cloud</button>
+      <button class="tab ${activeTab === 'crypto' ? 'active' : ''}" data-tab="crypto">🪙 Crypto</button>
     </div>
 
     <div class="content">
+      ${renderDetailModal()}
       ${radarState?.lastError ? `
         <div class="error-banner">
           <span>⚠️ ${radarState.lastError}</span>
@@ -267,7 +488,7 @@ function render() {
                 <thead><tr><th>Commodity</th><th>LTP</th><th>Chg %</th><th>12PM H / L</th><th>Signal</th></tr></thead>
                 <tbody>
                 ${commoditySnaps.map((x) => `
-                  <tr>
+                  <tr data-stock-sym="${x.symbol}" style="cursor:pointer;" title="Click for full details">
                     <td><strong>${x.symbol}</strong></td>
                     <td><strong>${formatNum(x.ltp)}</strong></td>
                     <td class="${x.changePct >= 0 ? 'pos' : 'neg'}"><strong>${x.changePct >= 0 ? '+' : ''}${(x.changePct || 0).toFixed(2)}%</strong></td>
@@ -305,7 +526,7 @@ function render() {
               </thead>
               <tbody>
                 ${stockSnaps.map((s) => `
-                  <tr>
+                  <tr data-stock-sym="${s.symbol}" style="cursor:pointer;" title="Click for full details">
                     <td>
                       <strong>${s.symbol}</strong>
                       ${s.indexAlignedSignal ? '<span title="Aligned with Index Direction">🎯</span>' : ''}
@@ -332,6 +553,8 @@ function render() {
           </div>
         </div>
       ` : ''}
+
+      ${activeTab === 'crypto' ? renderCryptoSection() : ''}
 
       ${activeTab === 'signals' ? `
         <div class="card">
@@ -604,6 +827,74 @@ function bindEvents() {
       render();
     };
   }
+
+
+  // --- Crypto tab bindings + 20s live polling while tab is open ---
+  if (cryptoTimer) { clearInterval(cryptoTimer); cryptoTimer = null; }
+  if (activeTab === 'crypto') {
+    if (!cryptoState.rows.length && !cryptoState.loading) loadCrypto(true);
+    cryptoTimer = setInterval(() => loadCrypto(false), 20000);
+    const cs = document.getElementById('cryptoSearch');
+    if (cs) cs.oninput = (e) => {
+      cryptoState.search = e.target.value; render();
+      const el = document.getElementById('cryptoSearch');
+      if (el) { el.focus(); el.setSelectionRange(cryptoState.search.length, cryptoState.search.length); }
+    };
+    const br = document.getElementById('btnCryptoRefresh');
+    if (br) br.onclick = () => loadCrypto(true);
+    document.querySelectorAll('[data-crypto-sym]').forEach((tr) => {
+      tr.onclick = async () => {
+        openCryptoDetail(tr.dataset.cryptoSym);
+        cryptoState.analysisLoading = true;
+        try { cryptoState.analysis = await analyzeCoin(cryptoState.selected); } catch (e) { cryptoState.error = e.message; }
+        cryptoState.analysisLoading = false; if (activeTab === 'crypto') render();
+      };
+    });
+  }
+
+  document.querySelectorAll('[data-stock-sym]').forEach((tr) => {
+    tr.onclick = () => openStockDetail(tr.dataset.stockSym);
+  });
+  document.querySelectorAll('[data-tf]').forEach((b) => {
+    b.onclick = async () => {
+      if (!detail || detail.type !== 'crypto') return;
+      detail.activeTf = b.dataset.tf;
+      if (!detail.tfs[detail.activeTf]) { detail.tfs[detail.activeTf] = null; render();
+        try { detail.tfs[detail.activeTf] = await analyzeCoin(detail.sym, detail.activeTf); } catch (e) { detail.tfs[detail.activeTf] = { error: e.message }; }
+      }
+      render();
+    };
+  });
+  document.querySelectorAll('[data-stock-tf]').forEach((b) => {
+    b.onclick = async () => {
+      config.patternInterval = b.dataset.stockTf;
+      await chrome.storage.local.set({ config });
+      detail.activeTf = b.dataset.stockTf;
+      render();
+      await triggerScan(false, true); // background patterns fresh TF par scan karega; detail card live snap se update hoga
+    };
+  });
+  document.querySelectorAll('[data-pat-idx]').forEach((b) => { b.onclick = () => { if (detail) { detail.selPattern = parseInt(b.dataset.patIdx, 10); render(); } }; });
+  const btnCopyPlan = document.getElementById('btnCopyPlan');
+  if (btnCopyPlan) btnCopyPlan.onclick = async () => {
+    let txt = '';
+    if (detail && detail.type === 'crypto') {
+      const a = detail.tfs[detail.activeTf || '1h'];
+      if (a && a.tradePlan) { const p = a.tradePlan; txt = `${detail.sym} (${detail.activeTf}) ${p.pattern} ${p.bias}\nEntry: ${fmtUsd(p.entry)}\nSL: ${fmtUsd(p.sl)}\nT1: ${fmtUsd(p.target1)} (RR ${p.rr})\nT2: ${fmtUsd(p.target2)}`; }
+    } else if (detail && detail.type === 'stock' && detail.snap) {
+      const pp = (detail.snap.patterns || [])[detail.selPattern || 0] || (detail.snap.patterns || []).find(x => x.plan);
+      if (pp && pp.plan) { const p = pp.plan; txt = `${detail.sym} ${pp.label} ${pp.bias}\nEntry: ₹${formatNum(p.entry)}\nSL: ₹${formatNum(p.sl)}\nT1: ₹${formatNum(p.target1)} (RR ${p.rr})\nT2: ₹${formatNum(p.target2)}`; }
+    }
+    if (txt) { try { await navigator.clipboard.writeText(txt); btnCopyPlan.textContent = '✅ Copied!'; setTimeout(() => render(), 1200); } catch (e) { btnCopyPlan.textContent = '❌ Copy failed'; } }
+  };
+  const btnDetailRefresh = document.getElementById('btnDetailRefresh');
+  if (btnDetailRefresh) btnDetailRefresh.onclick = () => { if (detail && detail.type === 'crypto') openCryptoDetail(detail.sym); };
+  drawSparkline();
+
+  const btnDetailClose = document.getElementById('btnDetailClose');
+  if (btnDetailClose) btnDetailClose.onclick = () => closeDetail();
+  const detailOverlay = document.getElementById('detailOverlay');
+  if (detailOverlay) detailOverlay.onclick = (e) => { if (e.target === detailOverlay) closeDetail(); };
 
   document.querySelectorAll('[data-rm-stock]').forEach((btn) => {
     btn.onclick = async () => {

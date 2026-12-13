@@ -299,3 +299,11 @@ tr:hover td { background: rgba(255,255,255,0.02); }
 .alert-item.BEARISH { border-left-color: var(--red); }
 
 .hidden { display: none !important; }
+
+.inp{padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card,#fff);color:inherit;}
+
+.detail-overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:12px;overflow-y:auto;}
+.detail-box{background:var(--card,#14181d);color:var(--text,#e8eaed);border:1px solid var(--border);border-radius:12px;padding:14px;width:100%;max-width:560px;max-height:92vh;overflow-y:auto;box-shadow:0 12px 40px rgba(0,0,0,.5);}
+body.popup-mode .detail-box{max-width:96vw;}
+table tbody tr{transition:background .15s;}
+table tbody tr:hover{background:rgba(198,92,46,.08);}
