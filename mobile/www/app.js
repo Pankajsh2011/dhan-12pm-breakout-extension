@@ -113,6 +113,43 @@ $('btnSave').onclick = async () => {
   startPolling();
 };
 
+const btnPushToken = $('btnPushToken');
+if (btnPushToken) {
+  btnPushToken.onclick = async () => {
+    saveSettings();
+    const broker = $('inpBroker').value;
+    const mstockApiType = $('inpMstockType').value;
+    const keyVal = $('inpBrokerKey').value.trim();
+    const tokVal = $('inpBrokerToken').value.trim();
+    const payload = { broker };
+    if (broker === 'MSTOCK') {
+      payload.mstockApiType = mstockApiType;
+      payload.mstockApiKey = keyVal;
+      payload.mstockAccessToken = tokVal;
+    } else if (broker === 'SHOONYA') {
+      payload.shoonyaUserId = keyVal;
+      payload.shoonyaSessionToken = tokVal;
+    } else {
+      payload.clientId = keyVal;
+      payload.accessToken = tokVal;
+    }
+    $('pushMsg').textContent = '⏳ Pushing to Cloud...';
+    try {
+      const res = await fetch(`${CFG.url}/api/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-desk-key': CFG.pass },
+        body: JSON.stringify(payload)
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.ok) throw new Error(j.error || `Error (${res.status})`);
+      $('pushMsg').textContent = '✅ Token pushed! Live scan started.';
+      if (j.state) render(j.state);
+    } catch (e) {
+      $('pushMsg').textContent = '❌ ' + e.message;
+    }
+  };
+}
+
 syncSettingsInputs();
 updateLockUI();
 if (window.AdGate.isUnlocked()) refresh(false);

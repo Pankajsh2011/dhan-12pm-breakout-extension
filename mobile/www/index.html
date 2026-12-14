@@ -44,14 +44,34 @@
   </section>
 
   <section class="card">
-    <strong>⚙️ Connection</strong>
+    <strong>⚙️ Connection & Broker Cloud Push</strong>
     <label>Cloud Server URL<input id="inpUrl" type="url"></label>
     <label>Desk Passcode<input id="inpPass" type="password" autocomplete="off"></label>
     <label>Ad unlock (minutes, 0 = har scan par ad)
       <input id="inpUnlockMins" type="number" min="0" max="240">
     </label>
     <button id="btnSave" class="btn amber">Save & Connect</button>
-    <p class="sub">Token sirf PC 1 (extension) se cloud par push hota hai. Is app me token nahi dalna — sirf URL + passcode.</p>
+    <details style="margin-top:10px;">
+      <summary class="sub" style="cursor:pointer;font-weight:700;">🔑 Optional: Phone se Broker Token Cloud par Push karein</summary>
+      <label>Broker
+        <select id="inpBroker">
+          <option value="MSTOCK">mStock (Mirae Asset)</option>
+          <option value="SHOONYA">Shoonya (Finvasia)</option>
+          <option value="DHAN">DhanHQ v2</option>
+        </select>
+      </label>
+      <label>mStock API Type (if mStock)
+        <select id="inpMstockType">
+          <option value="TYPEA">Type A (api_key:access_token)</option>
+          <option value="TYPEB">Type B (Bearer JWT + PrivateKey)</option>
+        </select>
+      </label>
+      <label>Client ID / User ID / API Key<input id="inpBrokerKey" placeholder="Dhan Client ID / mStock API Key / Shoonya uid"></label>
+      <label>Access Token / Session Token<input id="inpBrokerToken" placeholder="Paste Access Token / JWT / jKey"></label>
+      <button id="btnPushToken" class="btn" style="margin-top:6px;">☁️ Push Token to Cloud</button>
+      <p id="pushMsg" class="sub"></p>
+    </details>
+    <p class="sub">PC extension ya phone dono se Cloud par token push kar sakte hain.</p>
   </section>
   <p class="sub foot">Ye tool sirf technical analysis signals deta hai, financial advice nahi. Trading se pehle apni research karo. Market risk hota hai.</p>
 </main>
