@@ -1,5 +1,5 @@
 import { INDICES, DEFAULT_CONFIG } from './instruments.js';
-import { getIstTimeInfo } from './dhanApi.js';
+import { getIstTimeInfo, hasBrokerCredentials, getBrokerDisplayName } from './brokerApi.js';
 import { fetchCryptoTickers, analyzeCoin } from './crypto.js';
 
 const root = document.getElementById('app');
@@ -47,11 +47,15 @@ function getTokenStatus() {
       ? { label: '☁️ Cloud Sync', cls: 'ok' }
       : { label: '☁️ Set Cloud URL', cls: 'warn' };
   }
-  if (!config.accessToken || !config.accessToken.trim()) {
-    return { label: 'No Token', cls: 'err' };
+  const bName = getBrokerDisplayName(config);
+  if (!hasBrokerCredentials(config)) {
+    return { label: `No ${bName} Key`, cls: 'err' };
+  }
+  if ((config.broker || 'DHAN') !== 'DHAN') {
+    return { label: `${bName} Ready`, cls: 'ok' };
   }
   if (!config.tokenSavedAt) {
-    return { label: 'Token Set', cls: 'ok' };
+    return { label: 'Dhan Token Set', cls: 'ok' };
   }
   const ageMs = Date.now() - config.tokenSavedAt;
   const remainMs = 24 * 60 * 60 * 1000 - ageMs;
@@ -111,7 +115,7 @@ function restartLivePolling() {
     const ist = getIstTimeInfo();
     if (config.mode === 'CLOUD' && config.cloudUrl) {
       triggerScan(false, false);
-    } else if (config.accessToken && ist.isMarketOpen) {
+    } else if (hasBrokerCredentials(config) && ist.isMarketOpen) {
       triggerScan(false, false);
     }
   }, ms);
@@ -614,16 +618,53 @@ function render() {
         </div>
 
         <div class="card">
-          <strong style="display:block;margin-bottom:8px;">🔑 DhanHQ 24-Hour API Credentials</strong>
+          <strong style="display:block;margin-bottom:8px;">🔑 Broker API Credentials (${getBrokerDisplayName(config)})</strong>
           <div class="form-grid">
             <div class="field full">
-              <label>Dhan Client ID</label>
-              <input id="inpClientId" placeholder="e.g. 1100123456" value="${config.clientId || ''}" />
+              <label>Select Broker API</label>
+              <select id="inpBroker">
+                <option value="DHAN" ${(config.broker || 'DHAN') === 'DHAN' ? 'selected' : ''}>🟢 DhanHQ v2 API</option>
+                <option value="MSTOCK" ${config.broker === 'MSTOCK' ? 'selected' : ''}>🔵 mStock (Mirae Asset) API</option>
+                <option value="SHOONYA" ${config.broker === 'SHOONYA' ? 'selected' : ''}>🟠 Shoonya (Finvasia) API</option>
+              </select>
             </div>
-            <div class="field full">
-              <label>Dhan 24h Access Token (JWT)</label>
-              <textarea id="inpAccessToken" rows="3" placeholder="Paste your 24-hour DhanHQ Access Token here...">${config.accessToken || ''}</textarea>
-            </div>
+            ${(config.broker || 'DHAN') === 'DHAN' ? `
+              <div class="field full">
+                <label>Dhan Client ID</label>
+                <input id="inpClientId" placeholder="e.g. 1100123456" value="${config.clientId || ''}" />
+              </div>
+              <div class="field full">
+                <label>Dhan 24h Access Token (JWT)</label>
+                <textarea id="inpAccessToken" rows="3" placeholder="Paste your 24-hour DhanHQ Access Token here...">${config.accessToken || ''}</textarea>
+              </div>
+            ` : ''}
+            ${config.broker === 'MSTOCK' ? `
+              <div class="field full">
+                <label>mStock API Type</label>
+                <select id="inpMstockApiType">
+                  <option value="TYPEB" ${(config.mstockApiType || 'TYPEB') === 'TYPEB' ? 'selected' : ''}>Type B (Bearer JWT + X-PrivateKey)</option>
+                  <option value="TYPEA" ${config.mstockApiType === 'TYPEA' ? 'selected' : ''}>Type A (token api_key:access_token)</option>
+                </select>
+              </div>
+              <div class="field full">
+                <label>mStock API Key / Private Key</label>
+                <input id="inpMstockApiKey" placeholder="Paste your mStock API Key" value="${config.mstockApiKey || ''}" />
+              </div>
+              <div class="field full">
+                <label>mStock Access Token / JWT</label>
+                <textarea id="inpMstockAccessToken" rows="3" placeholder="Paste your mStock Access Token / JWT here...">${config.mstockAccessToken || ''}</textarea>
+              </div>
+            ` : ''}
+            ${config.broker === 'SHOONYA' ? `
+              <div class="field full">
+                <label>Shoonya User ID (uid)</label>
+                <input id="inpShoonyaUserId" placeholder="e.g. FA12345" value="${config.shoonyaUserId || ''}" />
+              </div>
+              <div class="field full">
+                <label>Shoonya Session Token (jKey / susertoken)</label>
+                <textarea id="inpShoonyaSessionToken" rows="3" placeholder="Paste your Shoonya session token (jKey / susertoken) here...">${config.shoonyaSessionToken || ''}</textarea>
+              </div>
+            ` : ''}
             <div class="field">
               <label>Live Poll Interval (sec)</label>
               <input id="inpPollSec" type="number" min="3" max="60" value="${config.pollIntervalSec}" />
@@ -685,16 +726,32 @@ function render() {
 }
 
 function readSettingsFromDom() {
-  const newToken = document.getElementById('inpAccessToken').value.trim();
+  const brokerEl = document.getElementById('inpBroker');
+  const broker = brokerEl ? brokerEl.value : (config.broker || 'DHAN');
+  const clientIdEl = document.getElementById('inpClientId');
+  const tokenEl = document.getElementById('inpAccessToken');
+  const newToken = tokenEl ? tokenEl.value.trim() : (config.accessToken || '').trim();
   const tokenChanged = newToken !== (config.accessToken || '').trim();
+  const mstockTypeEl = document.getElementById('inpMstockApiType');
+  const mstockKeyEl = document.getElementById('inpMstockApiKey');
+  const mstockTokEl = document.getElementById('inpMstockAccessToken');
+  const shoonyaUidEl = document.getElementById('inpShoonyaUserId');
+  const shoonyaTokEl = document.getElementById('inpShoonyaSessionToken');
+
   return {
     ...config,
     mode: document.getElementById('inpMode').value,
+    broker,
     patternInterval: document.getElementById('inpInterval').value,
     cloudUrl: document.getElementById('inpCloudUrl').value.trim().replace(/\/+$/, ''),
     deskKey: document.getElementById('inpDeskKey').value.trim(),
-    clientId: document.getElementById('inpClientId').value.trim(),
+    clientId: clientIdEl ? clientIdEl.value.trim() : (config.clientId || ''),
     accessToken: newToken,
+    mstockApiType: mstockTypeEl ? mstockTypeEl.value : (config.mstockApiType || 'TYPEB'),
+    mstockApiKey: mstockKeyEl ? mstockKeyEl.value.trim() : (config.mstockApiKey || ''),
+    mstockAccessToken: mstockTokEl ? mstockTokEl.value.trim() : (config.mstockAccessToken || ''),
+    shoonyaUserId: shoonyaUidEl ? shoonyaUidEl.value.trim() : (config.shoonyaUserId || ''),
+    shoonyaSessionToken: shoonyaTokEl ? shoonyaTokEl.value.trim() : (config.shoonyaSessionToken || ''),
     tokenSavedAt: tokenChanged && newToken ? Date.now() : (newToken ? (config.tokenSavedAt || Date.now()) : 0),
     pollIntervalSec: Number(document.getElementById('inpPollSec').value) || 5,
     cooldownMinutes: Number(document.getElementById('inpCooldown').value) || 5,
@@ -756,6 +813,15 @@ function bindEvents() {
     };
   }
 
+  const inpBroker = document.getElementById('inpBroker');
+  if (inpBroker) {
+    inpBroker.onchange = async () => {
+      config = readSettingsFromDom();
+      await chrome.storage.local.set({ config });
+      render();
+    };
+  }
+
   const btnTest = document.getElementById('btnTestAlert');
   if (btnTest) {
     btnTest.onclick = () => {
@@ -782,8 +848,14 @@ function bindEvents() {
             'x-desk-key': config.deskKey || ''
           },
           body: JSON.stringify({
+            broker: config.broker,
             clientId: config.clientId,
             accessToken: config.accessToken,
+            mstockApiType: config.mstockApiType,
+            mstockApiKey: config.mstockApiKey,
+            mstockAccessToken: config.mstockAccessToken,
+            shoonyaUserId: config.shoonyaUserId,
+            shoonyaSessionToken: config.shoonyaSessionToken,
             selectedIndexKey: config.selectedIndexKey,
             patternInterval: config.patternInterval,
             breakoutBufferPct: config.breakoutBufferPct,
@@ -909,7 +981,7 @@ function bindEvents() {
 
 loadState().then(() => {
   restartLivePolling();
-  if (config.mode === 'CLOUD' ? config.cloudUrl : config.accessToken) {
+  if (config.mode === 'CLOUD' ? config.cloudUrl : hasBrokerCredentials(config)) {
     triggerScan(false, true);
   }
 });

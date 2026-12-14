@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { INDICES, DEFAULT_MOMENTUM_STOCKS, DEFAULT_CONFIG, COMMODITIES } from '../instruments.js';
-import { fetchMarketOhlc, fetchIntradayCandles, getIstTimeInfo } from '../dhanApi.js';
+import {
+  fetchMarketOhlcUnified,
+  fetchIntradayCandlesUnified,
+  getIstTimeInfo,
+  hasBrokerCredentials,
+  getBrokerDisplayName
+} from '../brokerApi.js';
 import { evaluateInstrumentSignal } from '../detector.js';
 import { detectAllPatterns, evaluateTradeExit } from '../patterns.js';
 import { evaluateOptionMomentum, evaluateCommodities, scanSelectedIndexOptions } from '../fnoRadar.js';
@@ -76,8 +82,9 @@ async function runCloudScan(forcePatterns = false) {
   const ist = getIstTimeInfo();
   ensureTodayState(ist.dateStr);
 
-  if (!config.accessToken || !config.accessToken.trim()) {
-    state.lastError = 'Waiting for Dhan 24h Access Token via Extension Settings -> Push Token to Cloud.';
+  if (!hasBrokerCredentials(config)) {
+    const bName = getBrokerDisplayName(config);
+    state.lastError = `Waiting for ${bName} API credentials via Extension Settings -> Push Token to Cloud.`;
     return;
   }
 
@@ -86,11 +93,10 @@ async function runCloudScan(forcePatterns = false) {
   const eqIds = stocks.map((s) => s.securityId);
 
   try {
-    const feed = await fetchMarketOhlc({
-      clientId: config.clientId,
-      accessToken: config.accessToken,
+    const feed = await fetchMarketOhlcUnified(config, {
       idxIds,
-      eqIds
+      eqIds,
+      stocks
     });
 
     const idxFeed = feed.IDX_I || {};
@@ -110,9 +116,7 @@ async function runCloudScan(forcePatterns = false) {
 
       if ((ist.isAfter12Pm && (!range || !range.lockedAt12Pm)) || (shouldScanPatterns && key === config.selectedIndexKey)) {
         try {
-          const intra = await fetchIntradayCandles({
-            clientId: config.clientId,
-            accessToken: config.accessToken,
+          const intra = await fetchIntradayCandlesUnified(config, {
             securityId: idx.securityId,
             exchangeSegment: idx.exchangeSegment,
             instrument: idx.instrument,
@@ -240,9 +244,7 @@ async function runCloudScan(forcePatterns = false) {
         .slice(0, 6);
       for (const { st, result, ltp } of top6) {
         try {
-          const intra = await fetchIntradayCandles({
-            clientId: config.clientId,
-            accessToken: config.accessToken,
+          const intra = await fetchIntradayCandlesUnified(config, {
             securityId: st.securityId,
             exchangeSegment: 'NSE_EQ',
             instrument: 'EQUITY',
@@ -304,7 +306,7 @@ async function runCloudScan(forcePatterns = false) {
           const seg = c.exchangeSegment || 'MCX_COMM';
           (segments[seg] ||= []).push(Number(c.securityId));
         }
-        const commFeed = await fetchMarketOhlc({ clientId: config.clientId, accessToken: config.accessToken, segments });
+        const commFeed = await fetchMarketOhlcUnified(config, { segments });
         const { alerts: commAlerts } = evaluateCommodities({ feed: commFeed, state, config, ist, now, commodities: mergedComms });
         state.commodityError = null;
         newAlerts.push(...commAlerts);
@@ -425,7 +427,8 @@ const server = http.createServer(async (req, res) => {
       service: 'dhan-12pm-cloud-signal-server',
       version: process.env.RENDER_GIT_COMMIT || 'local-dev',
       features: { fnoOptions: true, commodity: true },
-      hasToken: Boolean(config.accessToken),
+      hasToken: hasBrokerCredentials(config),
+      broker: config.broker || 'DHAN',
       lastScanAt: state.lastScanAt,
       lastError: state.lastError
     });
@@ -466,7 +469,7 @@ const server = http.createServer(async (req, res) => {
 
 setInterval(() => {
   const ist = getIstTimeInfo();
-  if (config.accessToken && ist.isMarketOpen) {
+  if (hasBrokerCredentials(config) && ist.isMarketOpen) {
     runCloudScan(false);
   }
 }, 5000);

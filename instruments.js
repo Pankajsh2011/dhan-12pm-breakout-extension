@@ -44,10 +44,16 @@ export const COMMODITIES = [
 
 export const DEFAULT_CONFIG = {
   mode: 'LOCAL', // 'LOCAL' | 'CLOUD'
+  broker: 'DHAN', // 'DHAN' | 'MSTOCK' | 'SHOONYA'
   cloudUrl: '',
   deskKey: '', // set your own desk passcode in the extension settings
   clientId: '',
   accessToken: '',
+  mstockApiType: 'TYPEB', // 'TYPEB' | 'TYPEA'
+  mstockApiKey: '',
+  mstockAccessToken: '',
+  shoonyaUserId: '',
+  shoonyaSessionToken: '',
   tokenSavedAt: 0,
   selectedIndexKey: 'NIFTY',
   patternInterval: '5', // '5' | '15' | '25'

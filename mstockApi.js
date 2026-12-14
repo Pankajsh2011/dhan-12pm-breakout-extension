@@ -1,0 +1,308 @@
+import { getIstTimeInfo } from './dhanApi.js';
+
+const MSTOCK_BASE = 'https://api.mstock.trade/openapi';
+
+// Map Dhan index securityIds to NSE/BSE exchange tokens & Type A symbols
+const INDEX_MAP = {
+  13: { exch: 'NSE', token: '26000', typeASymbol: 'NIFTY 50' },
+  25: { exch: 'NSE', token: '26009', typeASymbol: 'NIFTY BANK' },
+  27: { exch: 'NSE', token: '26037', typeASymbol: 'NIFTY FIN SERVICE' },
+  442: { exch: 'NSE', token: '26074', typeASymbol: 'NIFTY MID SELECT' },
+  51: { exch: 'BSE', token: '1', typeASymbol: 'SENSEX' }
+};
+
+function buildMstockHeaders({ apiType, apiKey, accessToken }) {
+  const key = (apiKey || '').trim();
+  const tok = (accessToken || '').trim();
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-Mirae-Version': '1'
+  };
+  if (apiType === 'TYPEA') {
+    headers['Authorization'] = `token ${key}:${tok}`;
+  } else {
+    headers['Authorization'] = `Bearer ${tok}`;
+    if (key) headers['X-PrivateKey'] = key;
+  }
+  return headers;
+}
+
+function mapIntervalToMstock(interval) {
+  const s = String(interval || '5');
+  const map = {
+    '1': 'ONE_MINUTE',
+    '3': 'THREE_MINUTE',
+    '5': 'FIVE_MINUTE',
+    '10': 'TEN_MINUTE',
+    '15': 'FIFTEEN_MINUTE',
+    '25': 'FIFTEEN_MINUTE',
+    '30': 'THIRTY_MINUTE',
+    '60': 'ONE_HOUR'
+  };
+  return map[s] || 'FIVE_MINUTE';
+}
+
+function mapTypeAInterval(interval) {
+  const s = String(interval || '5');
+  const map = {
+    '1': 'minute',
+    '3': '3minute',
+    '5': '5minute',
+    '10': '10minute',
+    '15': '15minute',
+    '25': '15minute',
+    '30': '30minute',
+    '60': '60minute'
+  };
+  return map[s] || '5minute';
+}
+
+function normalizeOhlcItem(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const ohlcSrc = raw.ohlc || raw;
+  const ltp = Number(raw.last_price ?? raw.ltp ?? raw.lp ?? ohlcSrc.close ?? 0);
+  const open = Number(ohlcSrc.open ?? raw.open ?? ltp);
+  const high = Number(ohlcSrc.high ?? raw.high ?? ltp);
+  const low = Number(ohlcSrc.low ?? raw.low ?? ltp);
+  const close = Number(ohlcSrc.close ?? raw.close ?? raw.prev_close ?? ltp);
+  if (!Number.isFinite(ltp) || ltp <= 0) return null;
+  return {
+    last_price: ltp,
+    ohlc: { open, high, low, close }
+  };
+}
+
+/**
+ * Fetches live LTP + Day OHLC from mStock (Type B or Type A) and normalizes
+ * to Dhan's feed structure: { IDX_I: {...}, NSE_EQ: {...}, MCX_COMM: {...} }.
+ */
+export async function fetchMstockOhlc({
+  apiType = 'TYPEB',
+  apiKey,
+  accessToken,
+  idxIds = [],
+  eqIds = [],
+  segments = null,
+  stocks = []
+}) {
+  if (!accessToken || !accessToken.trim()) {
+    throw new Error('mStock Access Token / JWT missing. Please enter it in Settings.');
+  }
+
+  const out = { IDX_I: {}, NSE_EQ: {}, MCX_COMM: {} };
+  const headers = buildMstockHeaders({ apiType, apiKey, accessToken });
+
+  if (apiType === 'TYPEA') {
+    const queryPairs = [];
+    const keyToTarget = new Map();
+
+    for (const id of idxIds) {
+      const m = INDEX_MAP[Number(id)];
+      if (!m) continue;
+      const qKey = `${m.exch}:${m.typeASymbol}`;
+      queryPairs.push(qKey);
+      keyToTarget.set(qKey, { seg: 'IDX_I', id: String(id) });
+    }
+
+    const stockById = new Map(stocks.map((s) => [String(s.securityId), s]));
+    for (const id of eqIds) {
+      const st = stockById.get(String(id));
+      if (!st) continue;
+      const qKey = `NSE:${st.symbol}`;
+      queryPairs.push(qKey);
+      keyToTarget.set(qKey, { seg: 'NSE_EQ', id: String(id) });
+    }
+
+    if (queryPairs.length === 0) return out;
+
+    const qs = queryPairs.map((p) => `i=${encodeURIComponent(p)}`).join('&');
+    const res = await fetch(`${MSTOCK_BASE}/typea/instruments/quote/ohlc?${qs}`, {
+      method: 'GET',
+      headers
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.status === 'error' || json.status === false) {
+      throw new Error(json.message || json.error || `mStock Type A API Error (${res.status})`);
+    }
+    const data = json.data || {};
+    for (const [k, raw] of Object.entries(data)) {
+      const target = keyToTarget.get(k);
+      const norm = normalizeOhlcItem(raw);
+      if (target && norm) out[target.seg][target.id] = norm;
+    }
+    return out;
+  }
+
+  // TYPE B
+  const exchangeTokens = {};
+  const reverseLookup = new Map(); // `${exch}:${token}` -> { seg, id }
+
+  for (const id of idxIds) {
+    const m = INDEX_MAP[Number(id)];
+    if (!m) continue;
+    (exchangeTokens[m.exch] ||= []).push(m.token);
+    reverseLookup.set(`${m.exch}:${m.token}`, { seg: 'IDX_I', id: String(id) });
+  }
+
+  for (const id of eqIds) {
+    const tok = String(id);
+    (exchangeTokens.NSE ||= []).push(tok);
+    reverseLookup.set(`NSE:${tok}`, { seg: 'NSE_EQ', id: tok });
+  }
+
+  if (segments && typeof segments === 'object') {
+    for (const [seg, ids] of Object.entries(segments)) {
+      if (!Array.isArray(ids) || !ids.length) continue;
+      const exch = seg === 'MCX_COMM' ? 'MCX' : seg === 'NSE_EQ' ? 'NSE' : seg;
+      for (const id of ids) {
+        const tok = String(id);
+        (exchangeTokens[exch] ||= []).push(tok);
+        reverseLookup.set(`${exch}:${tok}`, { seg, id: tok });
+      }
+    }
+  }
+
+  if (Object.keys(exchangeTokens).length === 0) return out;
+
+  const res = await fetch(`${MSTOCK_BASE}/typeb/instruments/quote`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      mode: 'OHLC',
+      exchangeTokens
+    })
+  });
+
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.status === false || json.status === 'error') {
+    throw new Error(json.message || json.error || `mStock Type B API Error (${res.status})`);
+  }
+
+  const fetched = json.data?.fetched || json.data || [];
+  if (Array.isArray(fetched)) {
+    for (const item of fetched) {
+      const exch = item.exchange || 'NSE';
+      const tok = String(item.symbolToken || item.symboltoken || item.token || '');
+      const target = reverseLookup.get(`${exch}:${tok}`);
+      const norm = normalizeOhlcItem(item);
+      if (target && norm) {
+        (out[target.seg] ||= {})[target.id] = norm;
+      }
+    }
+  } else if (fetched && typeof fetched === 'object') {
+    for (const [k, item] of Object.entries(fetched)) {
+      const target = reverseLookup.get(k);
+      const norm = normalizeOhlcItem(item);
+      if (target && norm) {
+        (out[target.seg] ||= {})[target.id] = norm;
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Fetches intraday candles from mStock and computes 09:15-12:00 IST range.
+ */
+export async function fetchMstockIntradayCandles({
+  apiType = 'TYPEB',
+  apiKey,
+  accessToken,
+  securityId,
+  exchangeSegment,
+  interval = '5',
+  dateStr
+}) {
+  if (!accessToken || !accessToken.trim()) {
+    throw new Error('mStock Access Token / JWT missing.');
+  }
+
+  const headers = buildMstockHeaders({ apiType, apiKey, accessToken });
+  let exch = exchangeSegment === 'MCX_COMM' ? 'MCX' : 'NSE';
+  let token = String(securityId);
+
+  if (exchangeSegment === 'IDX_I' && INDEX_MAP[Number(securityId)]) {
+    exch = INDEX_MAP[Number(securityId)].exch;
+    token = INDEX_MAP[Number(securityId)].token;
+  }
+
+  let json;
+  if (apiType === 'TYPEA') {
+    const iv = mapTypeAInterval(interval);
+    const url = `${MSTOCK_BASE}/typea/instruments/historical/${encodeURIComponent(exch)}/${encodeURIComponent(token)}/${encodeURIComponent(iv)}?from=${dateStr}&to=${dateStr}`;
+    const res = await fetch(url, { method: 'GET', headers });
+    json = await res.json().catch(() => ({}));
+    if (!res.ok || json.status === 'error' || json.status === false) {
+      throw new Error(json.message || `mStock Intraday Error (${res.status})`);
+    }
+  } else {
+    const iv = mapIntervalToMstock(interval);
+    const res = await fetch(`${MSTOCK_BASE}/typeb/instruments/intraday`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        exchange: exch,
+        symboltoken: token,
+        interval: iv
+      })
+    });
+    json = await res.json().catch(() => ({}));
+    if (!res.ok || json.status === false || json.status === 'error') {
+      throw new Error(json.message || `mStock Intraday Error (${res.status})`);
+    }
+  }
+
+  const rawCandles = json.data?.candles || json.candles || (Array.isArray(json.data) ? json.data : []);
+  const candles = [];
+  let high12 = -Infinity;
+  let low12 = Infinity;
+  let candleCount12 = 0;
+
+  for (const row of rawCandles) {
+    let ts, open, high, low, close, volume;
+    if (Array.isArray(row)) {
+      const rawTs = row[0];
+      ts = typeof rawTs === 'number'
+        ? (rawTs > 1e12 ? Math.floor(rawTs / 1000) : rawTs)
+        : Math.floor(new Date(rawTs).getTime() / 1000);
+      open = Number(row[1]);
+      high = Number(row[2]);
+      low = Number(row[3]);
+      close = Number(row[4]);
+      volume = Number(row[5] || 0);
+    } else if (row && typeof row === 'object') {
+      const rawTs = row.timestamp ?? row.time ?? row.date;
+      ts = typeof rawTs === 'number'
+        ? (rawTs > 1e12 ? Math.floor(rawTs / 1000) : rawTs)
+        : Math.floor(new Date(rawTs).getTime() / 1000);
+      open = Number(row.open);
+      high = Number(row.high);
+      low = Number(row.low);
+      close = Number(row.close);
+      volume = Number(row.volume || 0);
+    } else {
+      continue;
+    }
+
+    if (!Number.isFinite(ts) || !Number.isFinite(open) || !Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close)) {
+      continue;
+    }
+
+    candles.push({ open, high, low, close, volume, timestamp: ts });
+
+    const ist = getIstTimeInfo(new Date(ts * 1000));
+    if (ist.dateStr === dateStr && ist.totalMinutes >= 9 * 60 + 15 && ist.totalMinutes < 12 * 60) {
+      if (high > high12) high12 = high;
+      if (low < low12) low12 = low;
+      candleCount12++;
+    }
+  }
+
+  return {
+    candles,
+    range12: candleCount12 > 0 && Number.isFinite(high12) && Number.isFinite(low12)
+      ? { high12, low12, candleCount: candleCount12 }
+      : null
+  };
+}

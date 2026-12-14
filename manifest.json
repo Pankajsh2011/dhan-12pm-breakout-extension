@@ -10,6 +10,8 @@
   ],
   "host_permissions": [
     "https://api.dhan.co/*",
+    "https://api.mstock.trade/*",
+    "https://api.shoonya.com/*",
     "https://*/*",
     "http://localhost/*"
   ],

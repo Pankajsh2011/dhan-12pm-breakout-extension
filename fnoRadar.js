@@ -1,4 +1,5 @@
 import { fetchExpiryList, fetchOptionChain } from './dhanApi.js';
+import { fetchShoonyaOptionChain } from './shoonyaApi.js';
 import { evaluateInstrumentSignal } from './detector.js';
 import { COMMODITIES } from './instruments.js';
 
@@ -180,6 +181,26 @@ export function evaluateCommodities({ feed, state, config, ist, now = Date.now()
  */
 export async function scanSelectedIndexOptions({ config, indexDef, indexSnap }) {
   try {
+    const broker = String(config?.broker || 'DHAN').toUpperCase();
+    if (broker === 'SHOONYA') {
+      const step = STEP_BY_INDEX[indexDef.key] || 50;
+      const atmStrike = Math.round(Number(indexSnap?.ltp || 0) / step) * step;
+      if (!atmStrike) return { error: 'Waiting for index LTP to fetch Shoonya Option Chain.' };
+      const chain = await fetchShoonyaOptionChain({
+        userId: config.shoonyaUserId,
+        sessionToken: config.shoonyaSessionToken,
+        indexKey: indexDef.key,
+        atmStrike
+      });
+      if (!chain.ce.length && !chain.pe.length) {
+        return { error: 'Shoonya Option Chain returned no CE/PE rows.' };
+      }
+      return { expiry: 'CURRENT', chain };
+    }
+    if (broker === 'MSTOCK') {
+      return { error: 'mStock Option Chain scan is not supported; Index & Stock 12PM + Pattern Radar is active.' };
+    }
+
     const expiriesRaw = await fetchExpiryList({
       clientId: config.clientId,
       accessToken: config.accessToken,

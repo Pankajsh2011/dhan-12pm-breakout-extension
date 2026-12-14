@@ -1,5 +1,11 @@
 import { INDICES, DEFAULT_MOMENTUM_STOCKS, DEFAULT_CONFIG, COMMODITIES } from './instruments.js';
-import { fetchMarketOhlc, fetchIntradayCandles, getIstTimeInfo } from './dhanApi.js';
+import {
+  fetchMarketOhlcUnified,
+  fetchIntradayCandlesUnified,
+  getIstTimeInfo,
+  hasBrokerCredentials,
+  getBrokerDisplayName
+} from './brokerApi.js';
 import { evaluateInstrumentSignal } from './detector.js';
 import { detectAllPatterns, evaluateTradeExit } from './patterns.js';
 import { evaluateOptionMomentum, evaluateCommodities, scanSelectedIndexOptions } from './fnoRadar.js';
@@ -109,11 +115,12 @@ async function runMarketScan({ forceIntradayBackfill = false, scanPatterns = fal
     }
   }
 
-  // LOCAL DIRECT DHAN API MODE
+  // LOCAL DIRECT BROKER API MODE
   const state = await getRadarState(ist.dateStr);
 
-  if (!config.accessToken || !config.accessToken.trim()) {
-    state.lastError = 'Dhan 24h Access Token not set. Open Settings tab to paste your token or switch to Cloud Sync.';
+  if (!hasBrokerCredentials(config)) {
+    const bName = getBrokerDisplayName(config);
+    state.lastError = `${bName} API credentials not set. Open Settings tab to enter your ${bName} credentials or switch to Cloud Sync.`;
     await chrome.storage.local.set({ radarState: state });
     return state;
   }
@@ -123,11 +130,10 @@ async function runMarketScan({ forceIntradayBackfill = false, scanPatterns = fal
   const eqIds = stocks.map((s) => s.securityId);
 
   try {
-    const feed = await fetchMarketOhlc({
-      clientId: config.clientId,
-      accessToken: config.accessToken,
+    const feed = await fetchMarketOhlcUnified(config, {
       idxIds,
-      eqIds
+      eqIds,
+      stocks
     });
 
     const idxFeed = feed.IDX_I || {};
@@ -153,9 +159,7 @@ async function runMarketScan({ forceIntradayBackfill = false, scanPatterns = fal
 
       if (needIntraday) {
         try {
-          const intra = await fetchIntradayCandles({
-            clientId: config.clientId,
-            accessToken: config.accessToken,
+          const intra = await fetchIntradayCandlesUnified(config, {
             securityId: idx.securityId,
             exchangeSegment: idx.exchangeSegment,
             instrument: idx.instrument,
@@ -304,9 +308,7 @@ async function runMarketScan({ forceIntradayBackfill = false, scanPatterns = fal
 
       for (const { st, result, ltp, ohlc } of topMomentum) {
         try {
-          const intra = await fetchIntradayCandles({
-            clientId: config.clientId,
-            accessToken: config.accessToken,
+          const intra = await fetchIntradayCandlesUnified(config, {
             securityId: st.securityId,
             exchangeSegment: 'NSE_EQ',
             instrument: 'EQUITY',
@@ -368,7 +370,7 @@ async function runMarketScan({ forceIntradayBackfill = false, scanPatterns = fal
           const seg = c.exchangeSegment || 'MCX_COMM';
           (segments[seg] ||= []).push(Number(c.securityId));
         }
-        const commFeed = await fetchMarketOhlc({ clientId: config.clientId, accessToken: config.accessToken, segments });
+        const commFeed = await fetchMarketOhlcUnified(config, { segments });
         const { alerts: commAlerts } = evaluateCommodities({ feed: commFeed, state, config, ist, now, commodities: mergedComms });
         state.commodityError = null;
         newAlerts.push(...commAlerts);
