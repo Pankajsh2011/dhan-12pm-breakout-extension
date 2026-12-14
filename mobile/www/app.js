@@ -4,35 +4,56 @@ const CFG = {
   url: localStorage.getItem('radarCloudUrl') || 'https://dhan-12pm-breakout-extension.onrender.com',
   pass: localStorage.getItem('radarPass') || ''
 };
-let INDEX_ORDER = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX'];
+const INDEX_ORDER = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX'];
+let activeTab = 'radar';
+let selectedIndex = localStorage.getItem('radarIdx') || 'NIFTY';
+let stockFilter = 'ALL';
+let stockQuery = '';
 let pollTimer = null;
 let lastState = null;
 let activeDetail = null;
+
+function fmtNum(n) {
+  if (!Number.isFinite(Number(n))) return '—';
+  return Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 
 function syncSettingsInputs() {
   $('inpUrl').value = CFG.url;
   $('inpPass').value = CFG.pass;
 }
+
 function saveSettings() {
   CFG.url = $('inpUrl').value.trim().replace(/\/+$/, '');
   CFG.pass = $('inpPass').value.trim();
   localStorage.setItem('radarCloudUrl', CFG.url);
   localStorage.setItem('radarPass', CFG.pass);
 }
-function updateLockUI() {
-  return true;
+
+function switchTab(tab) {
+  activeTab = tab;
+  document.querySelectorAll('.tab-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
+  $('paneRadar').classList.toggle('hidden', tab !== 'radar');
+  $('paneSignals').classList.toggle('hidden', tab !== 'signals');
+  $('paneSettings').classList.toggle('hidden', tab !== 'settings');
 }
 
-async function fetchState() {
-  const res = await fetch(`${CFG.url}/api/state`, { headers: { 'x-desk-key': CFG.pass } });
-  const j = await res.json().catch(() => ({}));
-  if (!res.ok || !j.ok) throw new Error(j.error || `Server error (${res.status})`);
-  return j.state;
-}
-
-function fmtNum(n) {
-  if (!Number.isFinite(Number(n))) return '—';
-  return Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function renderIndexBar() {
+  const bar = $('idxBar');
+  if (!bar) return;
+  bar.innerHTML = INDEX_ORDER.map((k) =>
+    `<button class="idx-pill ${k === selectedIndex ? 'active' : ''}" data-idx="${k}">${k}</button>`
+  ).join('');
+  bar.querySelectorAll('[data-idx]').forEach((b) => {
+    b.onclick = () => {
+      selectedIndex = b.dataset.idx;
+      localStorage.setItem('radarIdx', selectedIndex);
+      renderIndexBar();
+      if (lastState) render(lastState);
+    };
+  });
 }
 
 function renderPlanHtml(plan) {
@@ -78,7 +99,7 @@ function renderDetailModal() {
     <div class="row-between">
       <strong>📈 ${sym}</strong>
       <div style="display:flex;gap:6px;">
-        ${activePat?.plan ? '<button class="btn" id="btnCopyPlan" style="padding:6px 10px;font-size:12px;">📋 Copy</button>' : ''}
+        ${activePat?.plan ? '<button class="btn" id="btnCopyPlan">📋 Copy</button>' : ''}
         <button class="btn danger" id="btnCloseDetail">✕ Close</button>
       </div>
     </div>
@@ -129,14 +150,21 @@ function renderDetailModal() {
   }
 }
 
+async function fetchState() {
+  const res = await fetch(`${CFG.url}/api/state`, { headers: { 'x-desk-key': CFG.pass } });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || !j.ok) throw new Error(j.error || `Server error (${res.status})`);
+  return j.state;
+}
+
 function render(state) {
   if (!state) return;
   lastState = state;
   const snaps = state.snapshots || {};
-  const idxSym = INDEX_ORDER.find((s) => snaps[s]) || Object.values(snaps)[0]?.symbol;
+  const idxSym = snaps[selectedIndex] ? selectedIndex : (INDEX_ORDER.find((s) => snaps[s]) || selectedIndex);
   const idx = snaps[idxSym];
+  $('idxTitle').textContent = idxSym;
   if (idx) {
-    $('idxTitle').textContent = idxSym;
     $('idxLtp').textContent = fmt(idx.ltp);
     $('idxHigh').textContent = fmt(idx.high12);
     $('idxLow').textContent = fmt(idx.low12);
@@ -145,29 +173,51 @@ function render(state) {
     badge.className = 'sig-badge sig-' + (idx.signal || 'WAIT_12PM');
     $('patternChips').innerHTML = (idx.patterns || []).map((p) =>
       `<span class="chip" data-open-sym="${idxSym}" title="${String(p.detail || '').replace(/"/g, '&quot;')}">${p.label}</span>`).join('');
-    $('idxTitle').closest('.card').onclick = () => openDetailModal(idxSym);
+  } else {
+    $('idxLtp').textContent = '—';
+    $('idxHigh').textContent = '—';
+    $('idxLow').textContent = '—';
+    $('idxSignal').textContent = 'Waiting';
+    $('patternChips').innerHTML = '';
   }
+  $('idxCard').onclick = () => openDetailModal(idxSym);
+
   const fno = state.fno;
   if (fno?.error) {
     $('fnoBody').innerHTML = `<span style="color:#f87171">⚠️ ${fno.error}</span>`;
   } else if (fno?.ce || fno?.pe) {
-    $('fnoExpiry').textContent = fno.expiry ? 'Expiry ' + fno.expiry : '';
+    $('fnoExpiry').textContent = fno.expiry ? 'Exp ' + fno.expiry : '';
     const row = (side, r) => r ? `<div class="row-item"><span>${side} ${fmt(r.strike)}</span><span>Prem ₹${fmt(r.ltp)} <b class="${r.changePct >= 0 ? 'pos' : 'neg'}">${r.changePct >= 0 ? '+' : ''}${(r.changePct || 0).toFixed(1)}%</b></span></div>` : '';
     $('fnoBody').innerHTML = row('CE', fno.ce) + row('PE', fno.pe) + `<div class="sub">ATM Strike: ${fmt(fno.atmStrike)}</div>`;
   }
+
   const comms = Object.values(snaps).filter((s) => s.type === 'COMMODITY');
   $('commBody').innerHTML = comms.length ? comms.map((s) =>
-    `<div class="row-item"><span><b>${s.symbol}</b></span><span>₹${fmt(s.ltp)} <b class="${s.changePct >= 0 ? 'pos' : 'neg'}">${(s.changePct || 0).toFixed(1)}%</b></span><span class="sig-badge sig-${s.signal}">${s.signalLabel || s.signal}</span></div>`).join('')
+    `<div class="row-item" data-open-sym="${s.symbol}"><span><b>${s.symbol}</b></span><span>₹${fmt(s.ltp)} <b class="${s.changePct >= 0 ? 'pos' : 'neg'}">${(s.changePct || 0).toFixed(1)}%</b></span><span class="sig-badge sig-${s.signal}">${s.signalLabel || s.signal}</span></div>`).join('')
     : 'MCX data waiting… (market hours me aayega)';
-  const stocks = Object.values(snaps).filter((s) => s.type === 'STOCK')
-    .sort((a, b) => Math.abs(b.changePct || 0) - Math.abs(a.changePct || 0)).slice(0, 18);
-  $('stockBody').innerHTML = stocks.length ? stocks.map((s) =>
-    `<div class="row-item" data-open-sym="${s.symbol}"><span><b>${s.symbol}</b> <span class="sub">${s.indexGroup || ''}</span></span><span>₹${fmt(s.ltp)}</span><span class="${s.changePct >= 0 ? 'pos' : 'neg'}">${(s.changePct || 0).toFixed(2)}%</span><span class="sig-badge sig-${s.signal}">${s.signalLabel || s.signal}</span></div>`).join('')
-    : 'Loading…';
+
+  let stocks = Object.values(snaps).filter((s) => s.type === 'STOCK');
+  if (stockQuery) {
+    const q = stockQuery.toUpperCase();
+    stocks = stocks.filter((s) => s.symbol.includes(q));
+  }
+  if (stockFilter === 'SIG') stocks = stocks.filter((s) => s.signal && s.signal !== 'WAIT_12PM' && s.signal !== 'INSIDE_RANGE');
+  if (stockFilter === 'PAT') stocks = stocks.filter((s) => (s.patterns || []).length > 0);
+  stocks.sort((a, b) => Math.abs(b.changePct || 0) - Math.abs(a.changePct || 0));
+  $('stockCount').textContent = String(stocks.length);
+
+  $('stockBody').innerHTML = stocks.length ? stocks.map((s) => {
+    const pCount = (s.patterns || []).length;
+    return `<div class="row-item" data-open-sym="${s.symbol}"><span><b>${s.symbol}</b>${pCount ? ` <span class="sub">🧩${pCount}</span>` : ''}</span><span>₹${fmt(s.ltp)}</span><span class="${s.changePct >= 0 ? 'pos' : 'neg'}">${(s.changePct || 0).toFixed(2)}%</span><span class="sig-badge sig-${s.signal}">${s.signalLabel || s.signal}</span></div>`;
+  }).join('') : 'No matching stocks';
+
   const alerts = state.alerts || [];
-  $('alertsBody').innerHTML = alerts.length ? alerts.slice(0, 20).map((a, i) =>
+  $('tabSignalsBtn').textContent = `🔔 Signals (${alerts.length})`;
+  $('sigCountLabel').textContent = String(alerts.length);
+  $('alertsBody').innerHTML = alerts.length ? alerts.slice(0, 40).map((a, i) =>
     `<div class="alert-item" data-alert-idx="${i}"><b>${a.symbol}</b> <span class="sig-badge sig-${a.signal}">${a.signalLabel || a.signal}</span><div class="detail">${a.detail || ''}</div></div>`).join('')
     : 'No signals yet';
+
   document.querySelectorAll('[data-open-sym]').forEach((el) => {
     el.onclick = (e) => { e.stopPropagation(); openDetailModal(el.dataset.openSym); };
   });
@@ -177,6 +227,7 @@ function render(state) {
       if (a) openDetailModal(a.symbol, a);
     };
   });
+
   const t = state.lastScanAt ? new Date(state.lastScanAt).toLocaleTimeString('en-IN', { hour12: false }) : '—';
   $('statusLine').textContent = `☁️ Cloud Sync • Last scan ${t}${state.lastError ? ' • ⚠️ ' + state.lastError : ''}`;
 }
@@ -191,10 +242,28 @@ function startPolling() {
   pollTimer = setInterval(() => { refresh(); }, 10000);
 }
 
+document.querySelectorAll('.tab-btn').forEach((b) => {
+  b.onclick = () => switchTab(b.dataset.tab);
+});
+
+document.querySelectorAll('[data-filter]').forEach((b) => {
+  b.onclick = () => {
+    stockFilter = b.dataset.filter;
+    document.querySelectorAll('[data-filter]').forEach((x) => x.classList.toggle('active', x === b));
+    if (lastState) render(lastState);
+  };
+});
+
+$('stockSearch').oninput = (e) => {
+  stockQuery = e.target.value.trim();
+  if (lastState) render(lastState);
+};
+
 $('btnRefresh').onclick = () => refresh();
 $('btnSave').onclick = async () => {
   saveSettings();
   await refresh();
+  switchTab('radar');
   startPolling();
 };
 
@@ -236,5 +305,6 @@ if (btnPushToken) {
 }
 
 syncSettingsInputs();
+renderIndexBar();
 refresh();
 startPolling();

@@ -3,53 +3,79 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Dhan 12PM Radar</title>
+<title>12PM + Pattern Radar</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">📊 Dhan 12PM Radar</div>
-  <div id="statusLine" class="sub">Cloud Sync</div>
+  <div class="topbar-row">
+    <div class="brand">📊 12PM + Pattern Radar</div>
+    <button id="btnRefresh" class="btn">⟳ Scan</button>
+  </div>
+  <div id="statusLine" class="status-line">☁️ Cloud Sync • Connecting…</div>
+  <nav class="tabbar">
+    <button class="tab-btn active" data-tab="radar">📡 Live Radar</button>
+    <button class="tab-btn" data-tab="signals" id="tabSignalsBtn">🔔 Signals (0)</button>
+    <button class="tab-btn" data-tab="settings">⚙️ Settings</button>
+  </nav>
 </header>
 
 <main id="content">
-  <section class="card">
-    <div class="row-between"><strong id="idxTitle">NIFTY</strong><span id="idxSignal" class="sig-badge sig-WAIT_12PM">Waiting</span></div>
-    <div class="metrics">
-      <div><span>LTP</span><strong id="idxLtp">—</strong></div>
-      <div><span>12PM High</span><strong class="pos" id="idxHigh">—</strong></div>
-      <div><span>12PM Low</span><strong class="neg" id="idxLow">—</strong></div>
-    </div>
-    <div id="patternChips" class="chips"></div>
-  </section>
+  <!-- TAB 1: LIVE RADAR -->
+  <div id="paneRadar">
+    <div class="idx-bar" id="idxBar"></div>
 
-  <section class="card" id="fnoCard">
-    <div class="row-between"><strong>🎯 F&O Momentum — ATM Options</strong><span id="fnoExpiry" class="sub"></span></div>
-    <div id="fnoBody" class="sub">Waiting first scan…</div>
-  </section>
+    <section class="card" id="idxCard">
+      <div class="row-between"><strong id="idxTitle">NIFTY</strong><span id="idxSignal" class="sig-badge sig-WAIT_12PM">Waiting</span></div>
+      <div class="metrics">
+        <div><span>LTP</span><strong id="idxLtp">—</strong></div>
+        <div><span>12PM High</span><strong class="pos" id="idxHigh">—</strong></div>
+        <div><span>12PM Low</span><strong class="neg" id="idxLow">—</strong></div>
+      </div>
+      <div id="patternChips" class="chips"></div>
+    </section>
 
-  <section class="card">
-    <strong>🥇 Commodity (MCX)</strong>
-    <div id="commBody" class="sub">Loading…</div>
-  </section>
+    <section class="card" id="fnoCard">
+      <div class="row-between"><strong>🎯 F&amp;O Momentum — ATM Options</strong><span id="fnoExpiry" class="sub"></span></div>
+      <div id="fnoBody" class="sub" style="margin-top:6px;">Waiting first scan…</div>
+    </section>
 
-  <section class="card">
-    <strong>⚡ High-Momentum Stocks</strong>
-    <div id="stockBody" class="sub">Loading…</div>
-  </section>
+    <section class="card">
+      <strong>🥇 Commodity (MCX)</strong>
+      <div id="commBody" class="sub" style="margin-top:6px;">Loading…</div>
+    </section>
 
-  <section class="card">
-    <div class="row-between"><strong>🔔 Latest Signals</strong><button id="btnRefresh" class="btn">⟳ Scan</button></div>
-    <div id="alertsBody" class="sub">No signals yet</div>
-  </section>
+    <section class="card">
+      <div class="row-between"><strong>⚡ High-Momentum Stocks</strong><span id="stockCount" class="sub">0</span></div>
+      <div class="filter-row">
+        <input id="stockSearch" placeholder="Search stock…" />
+        <button class="filter-pill active" data-filter="ALL">All</button>
+        <button class="filter-pill" data-filter="SIG">12PM</button>
+        <button class="filter-pill" data-filter="PAT">Patterns</button>
+      </div>
+      <div id="stockBody" class="sub" style="margin-top:6px;">Loading…</div>
+    </section>
+  </div>
 
-  <section class="card">
-    <strong>⚙️ Connection & Broker Cloud Push</strong>
-    <label>Cloud Server URL<input id="inpUrl" type="url"></label>
-    <label>Desk Passcode<input id="inpPass" type="password" autocomplete="off"></label>
-    <button id="btnSave" class="btn amber">Save & Connect</button>
-    <details style="margin-top:10px;">
-      <summary class="sub" style="cursor:pointer;font-weight:700;">🔑 Optional: Phone se Broker Token Cloud par Push karein</summary>
+  <!-- TAB 2: SIGNALS -->
+  <div id="paneSignals" class="hidden">
+    <section class="card">
+      <div class="row-between"><strong>🔔 Latest Signals (Tap for details)</strong><span id="sigCountLabel" class="sub">0</span></div>
+      <div id="alertsBody" class="sub" style="margin-top:6px;">No signals yet</div>
+    </section>
+  </div>
+
+  <!-- TAB 3: SETTINGS -->
+  <div id="paneSettings" class="hidden">
+    <section class="card">
+      <strong>⚙️ Cloud Connection</strong>
+      <label>Cloud Server URL<input id="inpUrl" type="url"></label>
+      <label>Desk Passcode<input id="inpPass" type="password" autocomplete="off"></label>
+      <button id="btnSave" class="btn amber" style="width:100%;margin-top:12px;">💾 Save &amp; Connect</button>
+    </section>
+
+    <section class="card">
+      <strong>🔑 Phone se Broker Token Push (Optional)</strong>
       <label>Broker
         <select id="inpBroker">
           <option value="MSTOCK">mStock (Mirae Asset)</option>
@@ -65,12 +91,12 @@
       </label>
       <label>Client ID / User ID / API Key<input id="inpBrokerKey" placeholder="Dhan Client ID / mStock API Key / Shoonya uid"></label>
       <label>Access Token / Session Token<input id="inpBrokerToken" placeholder="Paste Access Token / JWT / jKey"></label>
-      <button id="btnPushToken" class="btn" style="margin-top:6px;">☁️ Push Token to Cloud</button>
-      <p id="pushMsg" class="sub"></p>
-    </details>
-    <p class="sub">PC extension ya phone dono se Cloud par token push kar sakte hain.</p>
-  </section>
-  <p class="sub foot">Ye tool sirf technical analysis signals deta hai, financial advice nahi. Trading se pehle apni research karo. Market risk hota hai.</p>
+      <button id="btnPushToken" class="btn" style="width:100%;margin-top:10px;">☁️ Push Token to Cloud</button>
+      <p id="pushMsg" class="sub" style="margin-top:6px;"></p>
+    </section>
+
+    <p class="sub foot">Ye tool sirf technical analysis signals deta hai, financial advice nahi. Trading se pehle apni research karo.</p>
+  </div>
 </main>
 
 <div id="detailOverlay" class="detail-overlay hidden">
