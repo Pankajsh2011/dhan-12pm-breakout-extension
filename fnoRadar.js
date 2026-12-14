@@ -1,5 +1,6 @@
 import { fetchExpiryList, fetchOptionChain } from './dhanApi.js';
 import { fetchShoonyaOptionChain } from './shoonyaApi.js';
+import { fetchMstockOptionChain } from './mstockApi.js';
 import { evaluateInstrumentSignal } from './detector.js';
 import { COMMODITIES } from './instruments.js';
 
@@ -198,7 +199,21 @@ export async function scanSelectedIndexOptions({ config, indexDef, indexSnap }) 
       return { expiry: 'CURRENT', chain };
     }
     if (broker === 'MSTOCK') {
-      return { error: 'mStock Option Chain scan is not supported; Index & Stock 12PM + Pattern Radar is active.' };
+      const step = STEP_BY_INDEX[indexDef.key] || 50;
+      const atmStrike = Math.round(Number(indexSnap?.ltp || 0) / step) * step;
+      if (!atmStrike) return { error: 'Waiting for index LTP to fetch mStock Option Chain.' };
+      const res = await fetchMstockOptionChain({
+        apiType: config.mstockApiType || 'TYPEA',
+        apiKey: config.mstockApiKey,
+        accessToken: config.mstockAccessToken,
+        indexKey: indexDef.key,
+        atmStrike,
+        step
+      });
+      if (!res?.chain?.ce?.length && !res?.chain?.pe?.length) {
+        return { error: 'mStock Option Chain returned no CE/PE rows.' };
+      }
+      return res;
     }
 
     const expiriesRaw = await fetchExpiryList({

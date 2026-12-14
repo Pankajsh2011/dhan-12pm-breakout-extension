@@ -380,3 +380,198 @@ export async function generateMstockTypeAToken({ apiKey, username, password, tot
   }
   return tokFromSess;
 }
+
+const OPTION_UNDERLYINGS = new Set(['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX']);
+let cachedOptionMaster = { dateStr: '', byUnderlying: null };
+
+function parseCsvLine(line) {
+  const out = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (ch === ',' && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+async function getMstockOptionContracts({ apiType, apiKey, accessToken, todayStr }) {
+  if (cachedOptionMaster.dateStr === todayStr && cachedOptionMaster.byUnderlying) {
+    return cachedOptionMaster.byUnderlying;
+  }
+
+  const headers = buildMstockHeaders({ apiType, apiKey, accessToken });
+  const res = await fetch(`${MSTOCK_BASE}/typea/instruments/scriptmaster`, {
+    method: 'GET',
+    headers
+  });
+  if (!res.ok) {
+    throw new Error(`mStock ScriptMaster Error (${res.status})`);
+  }
+
+  const csv = await res.text();
+  const lines = csv.split(/\r?\n/);
+  if (lines.length < 2) {
+    throw new Error('mStock ScriptMaster returned empty CSV.');
+  }
+
+  const header = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+  const idxToken = header.indexOf('instrument_token');
+  const idxSym = header.indexOf('tradingsymbol');
+  const idxName = header.indexOf('name');
+  const idxExpiry = header.indexOf('expiry');
+  const idxStrike = header.indexOf('strike');
+  const idxType = header.indexOf('instrument_type');
+  const idxExch = header.indexOf('exchange');
+
+  const byUnderlying = { NIFTY: [], BANKNIFTY: [], FINNIFTY: [], MIDCPNIFTY: [], SENSEX: [] };
+
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) continue;
+    const cols = parseCsvLine(line);
+    const optType = (cols[idxType] || '').toUpperCase();
+    if (optType !== 'CE' && optType !== 'PE') continue;
+
+    const name = (cols[idxName] || '').toUpperCase();
+    if (!OPTION_UNDERLYINGS.has(name)) continue;
+
+    const exch = (cols[idxExch] || '').toUpperCase();
+    if (exch !== 'NFO' && exch !== 'BFO') continue;
+
+    const expiry = (cols[idxExpiry] || '').slice(0, 10);
+    if (!expiry || expiry < todayStr) continue;
+
+    const strike = Number(cols[idxStrike]);
+    const tradingsymbol = cols[idxSym] || '';
+    const token = cols[idxToken] || '';
+    if (!Number.isFinite(strike) || !tradingsymbol) continue;
+
+    byUnderlying[name].push({
+      token,
+      tradingsymbol,
+      expiry,
+      strike,
+      optType,
+      exch
+    });
+  }
+
+  cachedOptionMaster = { dateStr: todayStr, byUnderlying };
+  return byUnderlying;
+}
+
+/**
+ * Fetches ATM ± 5 strikes Option Chain for an index on mStock using ScriptMaster + Quote API.
+ */
+export async function fetchMstockOptionChain({
+  apiType = 'TYPEA',
+  apiKey,
+  accessToken,
+  indexKey,
+  atmStrike,
+  step = 50
+}) {
+  if (!accessToken || !accessToken.trim()) {
+    throw new Error('mStock Access Token missing.');
+  }
+  const todayStr = getIstTimeInfo().dateStr;
+  const master = await getMstockOptionContracts({ apiType, apiKey, accessToken, todayStr });
+  const list = master[indexKey] || [];
+  if (!list.length) {
+    throw new Error(`No active mStock option contracts found for ${indexKey}.`);
+  }
+
+  const expiries = [...new Set(list.map((c) => c.expiry))].sort();
+  const expiry = expiries[0];
+  const minStrike = atmStrike - 4 * step;
+  const maxStrike = atmStrike + 4 * step;
+
+  const selected = list.filter(
+    (c) => c.expiry === expiry && c.strike >= minStrike && c.strike <= maxStrike
+  );
+  if (!selected.length) {
+    throw new Error(`No strikes near ${atmStrike} for ${indexKey} (${expiry}).`);
+  }
+
+  const headers = buildMstockHeaders({ apiType, apiKey, accessToken });
+  const ce = [];
+  const pe = [];
+
+  if (apiType === 'TYPEB') {
+    const exchangeTokens = {};
+    const byTok = new Map();
+    for (const c of selected) {
+      (exchangeTokens[c.exch] ||= []).push(c.token);
+      byTok.set(`${c.exch}:${c.token}`, c);
+    }
+    const res = await fetch(`${MSTOCK_BASE}/typeb/instruments/quote`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ mode: 'FULL', exchangeTokens })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.status === false || json.status === 'error') {
+      throw new Error(json.message || `mStock Option Quote Error (${res.status})`);
+    }
+    const fetched = json.data?.fetched || json.data || [];
+    for (const item of (Array.isArray(fetched) ? fetched : Object.values(fetched))) {
+      const exch = item.exchange || 'NFO';
+      const tok = String(item.symbolToken || item.symboltoken || item.token || '');
+      const meta = byTok.get(`${exch}:${tok}`);
+      if (!meta) continue;
+      const row = {
+        strike: meta.strike,
+        ltp: Number(item.ltp ?? item.last_price ?? 0),
+        oi: Number(item.opnInterest ?? item.oi ?? 0),
+        volume: Number(item.tradeVolume ?? item.volume ?? 0),
+        iv: 0,
+        delta: 0,
+        prevClose: Number(item.close ?? item.ohlc?.close ?? 0)
+      };
+      if (meta.optType === 'CE') ce.push(row);
+      else pe.push(row);
+    }
+    return { expiry, chain: { ce, pe } };
+  }
+
+  // TYPE A: GET /typea/instruments/quote (falls back to /quote/ohlc)
+  const qs = selected.map((c) => `i=${encodeURIComponent(`${c.exch}:${c.tradingsymbol}`)}`).join('&');
+  let res = await fetch(`${MSTOCK_BASE}/typea/instruments/quote?${qs}`, { method: 'GET', headers });
+  let json = await res.json().catch(() => ({}));
+  if (!res.ok || !json?.data) {
+    res = await fetch(`${MSTOCK_BASE}/typea/instruments/quote/ohlc?${qs}`, { method: 'GET', headers });
+    json = await res.json().catch(() => ({}));
+  }
+  if (!res.ok || json.status === 'error' || json.status === false) {
+    throw new Error(json.message || json.error || `mStock Option Quote Error (${res.status})`);
+  }
+
+  const data = json.data || {};
+  const byKey = new Map(selected.map((c) => [`${c.exch}:${c.tradingsymbol}`, c]));
+  for (const [k, raw] of Object.entries(data)) {
+    const meta = byKey.get(k);
+    if (!meta || !raw) continue;
+    const row = {
+      strike: meta.strike,
+      ltp: Number(raw.last_price ?? raw.ltp ?? 0),
+      oi: Number(raw.oi ?? 0),
+      volume: Number(raw.volume ?? 0),
+      iv: 0,
+      delta: 0,
+      prevClose: Number(raw.ohlc?.close ?? raw.close ?? 0)
+    };
+    if (meta.optType === 'CE') ce.push(row);
+    else pe.push(row);
+  }
+
+  return { expiry, chain: { ce, pe } };
+}
