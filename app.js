@@ -1,5 +1,6 @@
 import { INDICES, DEFAULT_CONFIG } from './instruments.js';
 import { getIstTimeInfo, hasBrokerCredentials, getBrokerDisplayName } from './brokerApi.js';
+import { generateMstockTypeAToken } from './mstockApi.js';
 import { fetchCryptoTickers, analyzeCoin } from './crypto.js';
 
 const root = document.getElementById('app');
@@ -13,6 +14,7 @@ let pollTimer = null;
 let isScanning = false;
 let lastAlertCountSeen = 0;
 let cloudPushMsg = '';
+let mstockGenMsg = '';
 let cryptoState = { loading: false, error: '', rows: [], search: '', selected: 'BTCUSDT', analysis: null, analysisLoading: false, updatedAt: 0 };
 let cryptoTimer = null;
 let detail = null; // { type:'crypto'|'stock', sym, loading, tfs:{}, activeTf, error }
@@ -655,6 +657,29 @@ function render() {
                 <label>mStock Access Token / JWT</label>
                 <textarea id="inpMstockAccessToken" rows="3" placeholder="Paste your mStock Access Token / JWT here...">${config.mstockAccessToken || ''}</textarea>
               </div>
+              ${(config.mstockApiType || 'TYPEB') === 'TYPEA' ? `
+                <div class="field full" style="background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.25);border-radius:8px;padding:8px;">
+                  <div class="sub" style="font-weight:700;margin-bottom:6px;">⚡ Generate Type A Access Token (via Google Auth TOTP / OTP)</div>
+                  <div class="form-grid">
+                    <div class="field">
+                      <label>mStock Client ID / Username</label>
+                      <input id="inpMstockUserId" placeholder="e.g. MA123456" value="${config.mstockUserId || ''}" />
+                    </div>
+                    <div class="field">
+                      <label>Password</label>
+                      <input id="inpMstockPassword" type="password" placeholder="Trading password" />
+                    </div>
+                    <div class="field">
+                      <label>Google Auth TOTP / OTP</label>
+                      <input id="inpMstockTotp" placeholder="6-digit code" />
+                    </div>
+                    <div class="field" style="display:flex;align-items:flex-end;">
+                      <button class="btn primary" id="btnGenMstockToken" style="width:100%;">⚡ Generate Token</button>
+                    </div>
+                  </div>
+                  ${mstockGenMsg ? `<div class="sub" style="margin-top:6px;">${mstockGenMsg}</div>` : ''}
+                </div>
+              ` : ''}
             ` : ''}
             ${config.broker === 'SHOONYA' ? `
               <div class="field full">
@@ -736,6 +761,7 @@ function readSettingsFromDom() {
   const mstockTypeEl = document.getElementById('inpMstockApiType');
   const mstockKeyEl = document.getElementById('inpMstockApiKey');
   const mstockTokEl = document.getElementById('inpMstockAccessToken');
+  const mstockUserEl = document.getElementById('inpMstockUserId');
   const shoonyaUidEl = document.getElementById('inpShoonyaUserId');
   const shoonyaTokEl = document.getElementById('inpShoonyaSessionToken');
 
@@ -751,6 +777,7 @@ function readSettingsFromDom() {
     mstockApiType: mstockTypeEl ? mstockTypeEl.value : (config.mstockApiType || 'TYPEB'),
     mstockApiKey: mstockKeyEl ? mstockKeyEl.value.trim() : (config.mstockApiKey || ''),
     mstockAccessToken: mstockTokEl ? mstockTokEl.value.trim() : (config.mstockAccessToken || ''),
+    mstockUserId: mstockUserEl ? mstockUserEl.value.trim() : (config.mstockUserId || ''),
     shoonyaUserId: shoonyaUidEl ? shoonyaUidEl.value.trim() : (config.shoonyaUserId || ''),
     shoonyaSessionToken: shoonyaTokEl ? shoonyaTokEl.value.trim() : (config.shoonyaSessionToken || ''),
     tokenSavedAt: tokenChanged && newToken ? Date.now() : (newToken ? (config.tokenSavedAt || Date.now()) : 0),
@@ -819,6 +846,40 @@ function bindEvents() {
     inpBroker.onchange = async () => {
       config = readSettingsFromDom();
       await chrome.storage.local.set({ config });
+      render();
+    };
+  }
+
+  const inpMstockApiType = document.getElementById('inpMstockApiType');
+  if (inpMstockApiType) {
+    inpMstockApiType.onchange = async () => {
+      config = readSettingsFromDom();
+      await chrome.storage.local.set({ config });
+      render();
+    };
+  }
+
+  const btnGenMstockToken = document.getElementById('btnGenMstockToken');
+  if (btnGenMstockToken) {
+    btnGenMstockToken.onclick = async () => {
+      config = readSettingsFromDom();
+      const password = document.getElementById('inpMstockPassword')?.value || '';
+      const totp = document.getElementById('inpMstockTotp')?.value.trim() || '';
+      mstockGenMsg = '⏳ Generating mStock Access Token...';
+      render();
+      try {
+        const token = await generateMstockTypeAToken({
+          apiKey: config.mstockApiKey,
+          username: config.mstockUserId,
+          password,
+          totp
+        });
+        config = { ...config, mstockAccessToken: token };
+        await chrome.storage.local.set({ config });
+        mstockGenMsg = '✅ Access Token generated & saved! Click "Save & Scan".';
+      } catch (e) {
+        mstockGenMsg = `❌ ${e.message}`;
+      }
       render();
     };
   }

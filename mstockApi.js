@@ -306,3 +306,63 @@ export async function fetchMstockIntradayCandles({
       : null
   };
 }
+
+/**
+ * Generates mStock Type A access_token using Client ID, Password, and Google Auth TOTP (or OTP).
+ * 1) POST /openapi/typea/connect/login (username, password)
+ * 2) POST /openapi/typea/session/verifytotp (api_key, totp) -> fallback to /session/token if needed
+ */
+export async function generateMstockTypeAToken({ apiKey, username, password, totp }) {
+  const key = (apiKey || '').trim();
+  const user = (username || '').trim();
+  const pass = password || '';
+  const code = (totp || '').trim();
+
+  if (!key) throw new Error('mStock API Key is required.');
+  if (!user || !pass) throw new Error('mStock Client Code / User ID and Password are required.');
+  if (!code) throw new Error('6-digit Google Authenticator TOTP / OTP is required.');
+
+  const formHeaders = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+    'X-Mirae-Version': '1'
+  };
+
+  // Step 1: Login
+  const loginRes = await fetch(`${MSTOCK_BASE}/typea/connect/login`, {
+    method: 'POST',
+    headers: formHeaders,
+    body: new URLSearchParams({ username: user, password: pass }).toString()
+  });
+  const loginJson = await loginRes.json().catch(() => ({}));
+  if (!loginRes.ok || loginJson.status === 'error' || loginJson.status === false) {
+    throw new Error(loginJson.message || loginJson.error || `mStock Login Error (${loginRes.status})`);
+  }
+
+  // Step 2: Verify TOTP
+  const totpRes = await fetch(`${MSTOCK_BASE}/typea/session/verifytotp`, {
+    method: 'POST',
+    headers: formHeaders,
+    body: new URLSearchParams({ api_key: key, totp: code }).toString()
+  });
+  const totpJson = await totpRes.json().catch(() => ({}));
+  const tokFromTotp = totpJson?.data?.access_token || totpJson?.access_token;
+  if (totpRes.ok && tokFromTotp) {
+    return tokFromTotp;
+  }
+
+  // Fallback: session/token with request_token = code (for OTP / request_token flow)
+  const reqToken = totpJson?.data?.request_token || code;
+  const sessRes = await fetch(`${MSTOCK_BASE}/typea/session/token`, {
+    method: 'POST',
+    headers: formHeaders,
+    body: new URLSearchParams({ api_key: key, request_token: reqToken, checksum: 'W' }).toString()
+  });
+  const sessJson = await sessRes.json().catch(() => ({}));
+  const tokFromSess = sessJson?.data?.access_token || sessJson?.access_token;
+  if (!sessRes.ok || !tokFromSess) {
+    throw new Error(
+      sessJson?.message || totpJson?.message || sessJson?.error || `mStock Token Generation Failed (${sessRes.status})`
+    );
+  }
+  return tokFromSess;
+}
