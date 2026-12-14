@@ -244,7 +244,12 @@ export async function fetchMstockIntradayCandles({
   let json;
   if (apiType === 'TYPEA') {
     const iv = mapTypeAInterval(interval);
-    const url = `${MSTOCK_BASE}/typea/instruments/historical/${encodeURIComponent(exch)}/${encodeURIComponent(token)}/${encodeURIComponent(iv)}?from=${dateStr}&to=${dateStr}`;
+    const fromDt = new Date(`${dateStr}T09:15:00+05:30`);
+    fromDt.setDate(fromDt.getDate() - 4);
+    const fromDateStr = getIstTimeInfo(fromDt).dateStr;
+    const fromParam = encodeURIComponent(`${fromDateStr} 09:15:00`);
+    const toParam = encodeURIComponent(`${dateStr} 15:30:00`);
+    const url = `${MSTOCK_BASE}/typea/instruments/historical/${encodeURIComponent(exch)}/${encodeURIComponent(token)}/${encodeURIComponent(iv)}?from=${fromParam}&to=${toParam}`;
     const res = await fetch(url, { method: 'GET', headers });
     json = await res.json().catch(() => ({}));
     if (!res.ok || json.status === 'error' || json.status === false) {
@@ -312,6 +317,8 @@ export async function fetchMstockIntradayCandles({
       candleCount12++;
     }
   }
+
+  candles.sort((a, b) => a.timestamp - b.timestamp);
 
   return {
     candles,
