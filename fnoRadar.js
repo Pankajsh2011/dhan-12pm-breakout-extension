@@ -15,6 +15,8 @@ import { COMMODITIES } from './instruments.js';
  * https://images.dhan.co/api-data/api-scrip-master.csv
  */
 
+const STEP_BY_INDEX = { NIFTY: 50, BANKNIFTY: 100, FINNIFTY: 50, MIDCPNIFTY: 25, SENSEX: 100 };
+
 function num(...vals) {
   for (const v of vals) {
     const n = Number(v);
