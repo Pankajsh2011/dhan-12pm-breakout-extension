@@ -12,7 +12,7 @@
   <div id="statusLine" class="sub">Cloud Sync</div>
 </header>
 
-<main id="content" class="locked-blur">
+<main id="content">
   <section class="card">
     <div class="row-between"><strong id="idxTitle">NIFTY</strong><span id="idxSignal" class="sig-badge sig-WAIT_12PM">Waiting</span></div>
     <div class="metrics">
@@ -47,9 +47,6 @@
     <strong>⚙️ Connection & Broker Cloud Push</strong>
     <label>Cloud Server URL<input id="inpUrl" type="url"></label>
     <label>Desk Passcode<input id="inpPass" type="password" autocomplete="off"></label>
-    <label>Ad unlock (minutes, 0 = har scan par ad)
-      <input id="inpUnlockMins" type="number" min="0" max="240">
-    </label>
     <button id="btnSave" class="btn amber">Save & Connect</button>
     <details style="margin-top:10px;">
       <summary class="sub" style="cursor:pointer;font-weight:700;">🔑 Optional: Phone se Broker Token Cloud par Push karein</summary>
@@ -75,25 +72,6 @@
   </section>
   <p class="sub foot">Ye tool sirf technical analysis signals deta hai, financial advice nahi. Trading se pehle apni research karo. Market risk hota hai.</p>
 </main>
-
-<div id="lockOverlay" class="lock">
-  <div class="lock-card">
-    <div class="lock-icon">📺</div>
-    <h2>Live Signals Locked</h2>
-    <p id="lockText">Ek chhota video advert dekho — live index, F&O, commodity signals unlock ho jayenge.</p>
-    <button id="btnWatchAd" class="btn amber big">▶ Video Ad Dekho — Unlock Karo</button>
-    <p id="unlockInfo" class="sub"></p>
-  </div>
-</div>
-
-<div id="adOverlay" class="ad hidden">
-  <div class="ad-box">
-    <div id="adCountdown" class="ad-count">Advertisement</div>
-    <div class="ad-bar-wrap"><div id="adProgress" class="ad-bar"></div></div>
-    <div class="ad-sim">TEST AD — Google test ad. Apna AdMob ID lagane par asli earning hogi.</div>
-    <button id="adClose" class="btn" disabled>Reward Ready ✓</button>
-  </div>
-</div>
 
 <script src="adgate.js"></script>
 <script src="app.js"></script>

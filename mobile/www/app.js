@@ -2,8 +2,7 @@ const $ = (id) => document.getElementById(id);
 const fmt = (n) => new Intl.NumberFormat('en-IN').format(Math.round(Number(n) || 0));
 const CFG = {
   url: localStorage.getItem('radarCloudUrl') || 'https://dhan-12pm-breakout-extension.onrender.com',
-  pass: localStorage.getItem('radarPass') || '',
-  mins: Number(localStorage.getItem('radarUnlockMins') || 30)
+  pass: localStorage.getItem('radarPass') || ''
 };
 let INDEX_ORDER = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX'];
 let pollTimer = null;
@@ -11,34 +10,15 @@ let pollTimer = null;
 function syncSettingsInputs() {
   $('inpUrl').value = CFG.url;
   $('inpPass').value = CFG.pass;
-  $('inpUnlockMins').value = CFG.mins;
-  window.AdGate.unlockMinutes = CFG.mins;
 }
 function saveSettings() {
   CFG.url = $('inpUrl').value.trim().replace(/\/+$/, '');
   CFG.pass = $('inpPass').value.trim();
-  CFG.mins = Number($('inpUnlockMins').value || 30);
   localStorage.setItem('radarCloudUrl', CFG.url);
   localStorage.setItem('radarPass', CFG.pass);
-  localStorage.setItem('radarUnlockMins', String(CFG.mins));
-  window.AdGate.unlockMinutes = CFG.mins;
 }
 function updateLockUI() {
-  const unlocked = window.AdGate.isUnlocked();
-  $('lockOverlay').classList.toggle('hidden', unlocked);
-  $('content').classList.toggle('locked-blur', !unlocked);
-  $('unlockInfo').textContent = CFG.mins > 0
-    ? `Unlocked rahega: ${CFG.mins} minute per ad view`
-    : 'Per-scan mode: har manual Scan se pehle ad';
-  return unlocked;
-}
-function watchAdThen(cb) {
-  window.AdGate.unlockMinutes = CFG.mins;
-  window.AdGate.showRewardAd(() => {
-    if (CFG.mins > 0) window.AdGate.unlock();
-    updateLockUI();
-    cb?.();
-  });
+  return true;
 }
 
 async function fetchState() {
@@ -89,27 +69,20 @@ function render(state) {
   $('statusLine').textContent = `☁️ Cloud Sync • Last scan ${t}${state.lastError ? ' • ⚠️ ' + state.lastError : ''}`;
 }
 
-async function refresh(manual = false) {
-  if (CFG.mins <= 0 && manual) {
-    watchAdThen(async () => { try { render(await fetchState()); } catch (e) { $('statusLine').textContent = '⚠️ ' + e.message; } });
-    return;
-  }
-  if (!updateLockUI()) return;
+async function refresh() {
   try { render(await fetchState()); }
   catch (e) { $('statusLine').textContent = '⚠️ ' + e.message; }
 }
 
 function startPolling() {
   if (pollTimer) clearInterval(pollTimer);
-  pollTimer = setInterval(() => { if (window.AdGate.isUnlocked()) refresh(false); else updateLockUI(); }, 10000);
+  pollTimer = setInterval(() => { refresh(); }, 10000);
 }
 
-$('btnWatchAd').onclick = () => watchAdThen(() => refresh(false));
-$('btnRefresh').onclick = () => refresh(true);
+$('btnRefresh').onclick = () => refresh();
 $('btnSave').onclick = async () => {
   saveSettings();
-  if (CFG.mins > 0 && !window.AdGate.isUnlocked()) { watchAdThen(() => refresh(false)); }
-  else { updateLockUI(); await refresh(true); }
+  await refresh();
   startPolling();
 };
 
@@ -151,6 +124,5 @@ if (btnPushToken) {
 }
 
 syncSettingsInputs();
-updateLockUI();
-if (window.AdGate.isUnlocked()) refresh(false);
+refresh();
 startPolling();
