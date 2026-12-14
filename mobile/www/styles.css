@@ -33,7 +33,23 @@ input{background:#0a1428;color:#fff;border:1px solid var(--line);border-radius:1
 .ad-bar-wrap{height:10px;background:#222;border-radius:999px;overflow:hidden;margin-bottom:16px}
 .ad-bar{height:100%;width:0;background:var(--accent);transition:width 1s linear}
 .ad-sim{color:#9ca3af;font-size:12px;margin-bottom:18px}
-.row-item{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #16233d;font-size:13px}
-.alert-item{padding:10px 0;border-bottom:1px solid #16233d}
+.row-item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 6px;border-bottom:1px solid #16233d;font-size:13px;cursor:pointer;border-radius:8px}
+.row-item:active,.alert-item:active,.chip:active{background:#13223f}
+.alert-item{padding:10px 6px;border-bottom:1px solid #16233d;cursor:pointer;border-radius:8px}
 .alert-item .detail{color:var(--muted);font-size:12px;word-break:break-word}
 .foot{margin:10px 16px;text-align:center}
+select{background:#0a1428;color:#fff;border:1px solid var(--line);border-radius:10px;padding:11px;font-size:15px;width:100%}
+.detail-overlay{position:fixed;inset:0;background:rgba(3,6,12,.82);display:grid;place-items:center;padding:14px;z-index:50}
+.detail-overlay.hidden{display:none!important}
+.detail-box{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px;width:min(480px,100%);max-height:88vh;overflow-y:auto}
+.metrics-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px}
+.metric{background:#0a1428;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.metric .label{color:var(--muted);font-size:11px}
+.metric .val{font-weight:800;font-size:14px;margin-top:2px}
+.pat-chip{display:inline-block;background:#0a1428;border:1px solid var(--line);color:var(--text);border-radius:999px;padding:5px 10px;font-size:12px;margin:3px 4px 3px 0;cursor:pointer}
+.pat-chip.BULLISH{border-color:#14532d;color:var(--green)}
+.pat-chip.BEARISH{border-color:#7f1d1d;color:var(--red)}
+.pat-chip.active{outline:2px solid var(--accent2)}
+.plan-box{background:#0a1428;border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:8px;font-size:13px}
+.plan-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:6px}
+.btn.danger{background:#7f1d1d;border-color:#991b1b;color:#fff;padding:6px 12px;font-size:13px}
