@@ -86,7 +86,7 @@ async function loadState() {
 async function triggerScan(forceIntradayBackfill = false, scanPatterns = false) {
   if (isScanning) return;
   isScanning = true;
-  render();
+  if (activeTab !== 'settings') render();
   try {
     const res = await chrome.runtime.sendMessage({
       type: 'SCAN_NOW',
@@ -104,7 +104,7 @@ async function triggerScan(forceIntradayBackfill = false, scanPatterns = false) 
     console.error(e);
   } finally {
     isScanning = false;
-    render();
+    if (activeTab !== 'settings') render();
   }
 }
 
@@ -112,6 +112,7 @@ function restartLivePolling() {
   if (pollTimer) clearInterval(pollTimer);
   const ms = Math.max(3, Number(config.pollIntervalSec || 5)) * 1000;
   pollTimer = setInterval(() => {
+    if (activeTab === 'settings') return;
     const ist = getIstTimeInfo();
     if (config.mode === 'CLOUD' && config.cloudUrl) {
       triggerScan(false, false);
