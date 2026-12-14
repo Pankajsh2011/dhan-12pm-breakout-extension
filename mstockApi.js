@@ -105,12 +105,19 @@ export async function fetchMstockOhlc({
     }
 
     const stockById = new Map(stocks.map((s) => [String(s.securityId), s]));
+    const tokenToTarget = new Map();
+    for (const id of idxIds) {
+      const m = INDEX_MAP[Number(id)];
+      if (m) tokenToTarget.set(String(m.token), { seg: 'IDX_I', id: String(id) });
+    }
     for (const id of eqIds) {
       const st = stockById.get(String(id));
       if (!st) continue;
-      const qKey = `NSE:${st.symbol}`;
+      const qKey = `NSE:${st.symbol}-EQ`;
       queryPairs.push(qKey);
       keyToTarget.set(qKey, { seg: 'NSE_EQ', id: String(id) });
+      keyToTarget.set(`NSE:${st.symbol}`, { seg: 'NSE_EQ', id: String(id) });
+      tokenToTarget.set(String(id), { seg: 'NSE_EQ', id: String(id) });
     }
 
     if (queryPairs.length === 0) return out;
@@ -126,9 +133,16 @@ export async function fetchMstockOhlc({
     }
     const data = json.data || {};
     for (const [k, raw] of Object.entries(data)) {
-      const target = keyToTarget.get(k);
+      const target =
+        keyToTarget.get(k) ||
+        keyToTarget.get(k.replace(/-EQ$/, '')) ||
+        (raw?.instrument_token != null ? tokenToTarget.get(String(raw.instrument_token)) : null);
       const norm = normalizeOhlcItem(raw);
       if (target && norm) out[target.seg][target.id] = norm;
+    }
+    if (Object.keys(out.IDX_I).length === 0 && Object.keys(out.NSE_EQ).length === 0) {
+      const sampleKeys = Object.keys(data).slice(0, 5).join(', ') || 'none';
+      throw new Error(`mStock Type A returned no matching quotes (keys: ${sampleKeys}). Check API Type (A/B) or Token.`);
     }
     return out;
   }
