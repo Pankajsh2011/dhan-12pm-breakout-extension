@@ -2,11 +2,15 @@ import { fetchCryptoTickers, analyzeCoin } from './crypto.js';
 
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => new Intl.NumberFormat('en-IN').format(Math.round(Number(n) || 0));
+const fmtNum = (n) => Number.isFinite(Number(n))
+  ? Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  : '—';
 const fmtUsd = (n) => {
   if (!Number.isFinite(Number(n))) return '—';
   const v = Number(n);
   return '$' + v.toLocaleString('en-US', { maximumFractionDigits: v >= 1 ? 2 : v >= 0.01 ? 4 : 6 });
 };
+
 const CFG = {
   url: localStorage.getItem('radarCloudUrl') || 'https://dhan-12pm-breakout-extension.onrender.com',
   pass: localStorage.getItem('radarPass') || ''
@@ -14,22 +18,17 @@ const CFG = {
 const INDEX_ORDER = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX'];
 const CRYPTO_TFS = ['5m', '15m', '1h', '4h', '1d'];
 
-let activeTab = 'radar';
+let activeTab = 'home';
 let selectedIndex = localStorage.getItem('radarIdx') || 'NIFTY';
-let stockFilter = 'ALL';
-let stockQuery = '';
+let actionSegment = 'ALL'; // 'ALL' | 'FNO' | 'CRYPTO'
 let screenerTab = 'GAINERS';
+let stockQuery = '';
 let globalRegion = 'US';
 let globalCache = { loading: false, rows: [], error: '' };
-let cryptoState = { loading: false, rows: [], search: '', error: '', updatedAt: 0 };
+let cryptoState = { loading: false, rows: [], search: '', error: '' };
 let pollTimer = null;
 let lastState = null;
 let activeDetail = null;
-
-function fmtNum(n) {
-  if (!Number.isFinite(Number(n))) return '—';
-  return Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
 
 function syncSettingsInputs() {
   $('inpUrl').value = CFG.url;
@@ -45,16 +44,14 @@ function saveSettings() {
 
 function switchTab(tab) {
   activeTab = tab;
-  document.querySelectorAll('.tab-btn').forEach((b) => {
+  document.querySelectorAll('.nav-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.tab === tab);
   });
-  $('paneRadar').classList.toggle('hidden', tab !== 'radar');
+  $('paneHome').classList.toggle('hidden', tab !== 'home');
   $('paneSignals').classList.toggle('hidden', tab !== 'signals');
-  $('paneScreeners').classList.toggle('hidden', tab !== 'screeners');
   $('paneCrypto').classList.toggle('hidden', tab !== 'crypto');
   $('paneSettings').classList.toggle('hidden', tab !== 'settings');
   if (tab === 'crypto' && !cryptoState.rows.length) loadCrypto();
-  if (tab === 'screeners' && !globalCache.rows.length) loadGlobalMarkets();
 }
 
 function renderIndexBar() {
@@ -86,6 +83,109 @@ function renderPlanHtml(plan, priceFmt = (x) => '₹' + fmtNum(x)) {
   </div>`;
 }
 
+function closeDetailModal() {
+  activeDetail = null;
+  $('detailOverlay')?.classList.add('hidden');
+}
+
+function openToolModal(tool) {
+  const overlay = $('detailOverlay');
+  const box = $('detailBox');
+  const fno = lastState?.fno;
+  const snaps = lastState?.snapshots || {};
+  const idx = snaps[selectedIndex];
+
+  let title = '📊 Tool';
+  let body = '';
+
+  if (tool === 'OC' || tool === 'PCR' || tool === 'MAXPAIN' || tool === 'CHAIN') {
+    title = `🎯 ${selectedIndex} Option Chain Analysis`;
+    if (fno?.error) {
+      body = `<div class="neg" style="margin-top:8px;">⚠️ ${fno.error}</div>`;
+    } else if (!fno || (!fno.ce && !fno.pe && !fno.strikes?.length)) {
+      body = '<div class="sub" style="margin-top:8px;">Waiting for Option Chain scan… Tap 🧩 Patterns above to scan now.</div>';
+    } else {
+      body = `
+        <div class="sub">${fno.expiry ? `Expiry: ${fno.expiry}` : ''}</div>
+        <div class="metrics-grid">
+          <div class="metric"><div class="label">PCR (PE/CE OI)</div><div class="val ${fno.pcr >= 1 ? 'pos' : 'neg'}">${fno.pcr ?? '—'}</div></div>
+          <div class="metric"><div class="label">Max Pain</div><div class="val">${fno.maxPain ? fmt(fno.maxPain) : '—'}</div></div>
+          <div class="metric"><div class="label">Resistance (Max CE OI)</div><div class="val neg">${fno.maxCeOiStrike ? fmt(fno.maxCeOiStrike) : '—'}</div></div>
+          <div class="metric"><div class="label">Support (Max PE OI)</div><div class="val pos">${fno.maxPeOiStrike ? fmt(fno.maxPeOiStrike) : '—'}</div></div>
+        </div>
+        ${fno.strikes?.length ? `
+          <table class="mini-tbl">
+            <thead><tr><th>CE OI</th><th>CE LTP</th><th>Strike</th><th>PE LTP</th><th>PE OI</th></tr></thead>
+            <tbody>
+              ${fno.strikes.map((r) => `
+                <tr style="${r.strike === fno.atmStrike ? 'background:#eff6ff;font-weight:700;' : ''}">
+                  <td>${fmt(r.ceOi)}</td><td class="pos">₹${fmtNum(r.ceLtp)}</td><td><b>${fmt(r.strike)}</b></td><td class="neg">₹${fmtNum(r.peLtp)}</td><td>${fmt(r.peOi)}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        ` : ''}
+      `;
+    }
+  } else if (tool === 'PIVOTS') {
+    title = `📐 Trading Levels — ${selectedIndex}`;
+    const ohlc = idx?.ohlc;
+    if (!ohlc || !ohlc.high || !ohlc.low || !ohlc.close) {
+      body = '<div class="sub" style="margin-top:8px;">Index OHLC data waiting… Tap ⟳ Scan first.</div>';
+    } else {
+      const h = Number(ohlc.high), l = Number(ohlc.low), c = Number(ohlc.close);
+      const pp = (h + l + c) / 3;
+      const r1 = 2 * pp - l, s1 = 2 * pp - h;
+      const r2 = pp + (h - l), s2 = pp - (h - l);
+      const r3 = h + 2 * (pp - l), s3 = l - 2 * (h - pp);
+      body = `
+        <div class="metrics-grid">
+          <div class="metric"><div class="label">Pivot (PP)</div><div class="val">${fmtNum(pp)}</div></div>
+          <div class="metric"><div class="label">R1 / S1</div><div class="val"><span class="pos">${fmtNum(r1)}</span> / <span class="neg">${fmtNum(s1)}</span></div></div>
+          <div class="metric"><div class="label">R2 / S2</div><div class="val"><span class="pos">${fmtNum(r2)}</span> / <span class="neg">${fmtNum(s2)}</span></div></div>
+          <div class="metric"><div class="label">R3 / S3</div><div class="val"><span class="pos">${fmtNum(r3)}</span> / <span class="neg">${fmtNum(s3)}</span></div></div>
+        </div>
+      `;
+    }
+  } else if (tool === 'CALC') {
+    title = '🧮 Position Size & Risk Calculator';
+    body = `
+      <div class="metrics-grid">
+        <label>Capital (₹)<input id="mCap" type="number" value="100000"></label>
+        <label>Risk (%)<input id="mRisk" type="number" step="0.1" value="1"></label>
+        <label>Entry (₹)<input id="mEntry" type="number" step="0.05" value="100"></label>
+        <label>Stop Loss (₹)<input id="mSl" type="number" step="0.05" value="95"></label>
+      </div>
+      <label>Target (₹)<input id="mTgt" type="number" step="0.05" value="112"></label>
+      <div id="mCalcOut" class="metrics-grid" style="margin-top:10px;"></div>
+    `;
+  }
+
+  box.innerHTML = `<div class="row-between"><strong>${title}</strong><button class="btn danger" id="btnCloseDetail">✕ Close</button></div><div>${body}</div>`;
+  overlay.classList.remove('hidden');
+  $('btnCloseDetail').onclick = closeDetailModal;
+  overlay.onclick = (e) => { if (e.target === overlay) closeDetailModal(); };
+
+  if (tool === 'CALC') {
+    const upd = () => {
+      const cap = Number($('mCap').value || 0), r = Number($('mRisk').value || 0);
+      const en = Number($('mEntry').value || 0), sl = Number($('mSl').value || 0), tg = Number($('mTgt').value || 0);
+      const riskAmt = (cap * r) / 100;
+      const diff = Math.abs(en - sl);
+      const qty = diff > 0 ? Math.floor(riskAmt / diff) : 0;
+      const rr = diff > 0 ? (Math.abs(tg - en) / diff).toFixed(2) : '—';
+      $('mCalcOut').innerHTML = `
+        <div class="metric"><div class="label">Qty</div><div class="val">${qty}</div></div>
+        <div class="metric"><div class="label">Max Risk</div><div class="val neg">₹${fmtNum(riskAmt)}</div></div>
+        <div class="metric"><div class="label">Reward</div><div class="val pos">₹${fmtNum(qty * Math.abs(tg - en))}</div></div>
+        <div class="metric"><div class="label">Risk : Reward</div><div class="val">1 : ${rr}</div></div>
+      `;
+    };
+    ['mCap', 'mRisk', 'mEntry', 'mSl', 'mTgt'].forEach((id) => $(id)?.addEventListener('input', upd));
+    upd();
+  }
+}
+
 function openDetailModal(sym, alertObj = null) {
   const snaps = lastState?.snapshots || {};
   const sn = Object.values(snaps).find((x) => x.symbol === sym) || snaps[sym] || null;
@@ -109,11 +209,6 @@ async function openCryptoDetail(sym, tf = '1h') {
       renderDetailModal();
     }
   }
-}
-
-function closeDetailModal() {
-  activeDetail = null;
-  $('detailOverlay')?.classList.add('hidden');
 }
 
 function renderDetailModal() {
@@ -230,10 +325,55 @@ function renderDetailModal() {
   }
 }
 
-function renderScreeners(allStocks, idxSnap, fno) {
+function renderStockAction(allStocks, fno) {
+  $('stockActionControls').classList.toggle('hidden', actionSegment !== 'ALL');
+
+  if (actionSegment === 'CRYPTO') {
+    if (!cryptoState.rows.length) { loadCrypto(); }
+    const rows = (cryptoState.rows || []).slice(0, 6);
+    $('stockCount').textContent = String(rows.length);
+    $('stockActionBody').innerHTML = rows.length ? `<div class="stock-grid">${rows.map((c) => `
+      <div class="st-card" data-crypto-sym="${c.symbol}">
+        <div class="st-sym"><span>${c.base || c.symbol}</span><span class="sub">USDT</span></div>
+        <div class="st-price"><span>${fmtUsd(c.price)}</span><span class="${c.changePct >= 0 ? 'pos' : 'neg'}" style="font-size:12px;">${c.changePct >= 0 ? '+' : ''}${c.changePct.toFixed(2)}%</span></div>
+      </div>
+    `).join('')}</div>` : '<div class="sub">Loading live crypto…</div>';
+    $('stockActionBody').querySelectorAll('[data-crypto-sym]').forEach((el) => {
+      el.onclick = () => openCryptoDetail(el.dataset.cryptoSym);
+    });
+    return;
+  }
+
+  if (actionSegment === 'FNO') {
+    const strikes = fno?.strikes || [];
+    $('stockCount').textContent = String(strikes.length);
+    if (fno?.error) {
+      $('stockActionBody').innerHTML = `<div class="neg">⚠️ ${fno.error}</div>`;
+      return;
+    }
+    if (!strikes.length) {
+      $('stockActionBody').innerHTML = '<div class="sub">Waiting Option Chain… Tap 🧩 Patterns above to scan now.</div>';
+      return;
+    }
+    $('stockActionBody').innerHTML = `<div class="stock-grid">${strikes.slice(0, 6).map((r) => `
+      <div class="st-card" data-open-tool="CHAIN">
+        <div class="st-sym"><span>${selectedIndex} ${fmt(r.strike)}</span></div>
+        <div class="st-price"><span class="pos">CE ₹${fmt(r.ceLtp)}</span><span class="neg" style="font-size:12px;">PE ₹${fmt(r.peLtp)}</span></div>
+      </div>
+    `).join('')}</div>`;
+    $('stockActionBody').querySelectorAll('[data-open-tool]').forEach((el) => {
+      el.onclick = () => openToolModal(el.dataset.openTool);
+    });
+    return;
+  }
+
   let list = [...allStocks];
+  if (stockQuery) {
+    const q = stockQuery.toUpperCase();
+    list = list.filter((s) => s.symbol.includes(q));
+  }
   if (screenerTab === 'GAINERS') {
-    list = list.filter((s) => (s.changePct || 0) > 0).sort((a, b) => (b.changePct || 0) - (a.changePct || 0));
+    list = list.filter((s) => (s.changePct || 0) >= 0).sort((a, b) => (b.changePct || 0) - (a.changePct || 0));
   } else if (screenerTab === 'LOSERS') {
     list = list.filter((s) => (s.changePct || 0) < 0).sort((a, b) => (a.changePct || 0) - (b.changePct || 0));
   } else if (screenerTab === 'OPEN_LOW') {
@@ -252,81 +392,36 @@ function renderScreeners(allStocks, idxSnap, fno) {
     list = list.filter((s) => (s.patterns || []).length > 0);
   }
 
-  $('scrCount').textContent = String(list.length);
-  $('scrBody').innerHTML = list.length ? list.slice(0, 20).map((s) => `
-    <div class="row-item" data-open-sym="${s.symbol}">
-      <span><b>${s.symbol}</b>${(s.patterns || []).length ? ` <span class="sub">🧩${s.patterns.length}</span>` : ''}</span>
-      <span>₹${fmt(s.ltp)}</span>
-      <span class="${s.changePct >= 0 ? 'pos' : 'neg'}">${(s.changePct || 0) >= 0 ? '+' : ''}${(s.changePct || 0).toFixed(2)}%</span>
-      <span class="sig-badge sig-${s.signal}">${s.signalLabel || s.signal}</span>
-    </div>
-  `).join('') : 'No matching stocks yet.';
-
-  // Option Chain Analysis
-  $('ocMeta').textContent = fno?.expiry ? `Exp ${fno.expiry}` : '';
-  if (fno?.ce || fno?.pe || fno?.strikes?.length) {
-    $('ocBody').innerHTML = `
-      <div class="metrics-grid">
-        <div class="metric"><div class="label">PCR (PE/CE)</div><div class="val ${fno.pcr >= 1 ? 'pos' : 'neg'}">${fno.pcr ?? '—'}</div></div>
-        <div class="metric"><div class="label">Max Pain</div><div class="val">${fno.maxPain ? fmt(fno.maxPain) : '—'}</div></div>
-        <div class="metric"><div class="label">Res (Max CE OI)</div><div class="val neg">${fno.maxCeOiStrike ? fmt(fno.maxCeOiStrike) : '—'}</div></div>
-        <div class="metric"><div class="label">Sup (Max PE OI)</div><div class="val pos">${fno.maxPeOiStrike ? fmt(fno.maxPeOiStrike) : '—'}</div></div>
-      </div>
-      ${fno.strikes?.length ? `
-        <table class="mini-tbl">
-          <thead><tr><th>CE OI</th><th>CE</th><th>Strike</th><th>PE</th><th>PE OI</th></tr></thead>
-          <tbody>
-            ${fno.strikes.map((r) => `
-              <tr style="${r.strike === fno.atmStrike ? 'background:rgba(45,212,255,0.12);font-weight:700;' : ''}">
-                <td>${fmt(r.ceOi)}</td><td class="pos">₹${fmt(r.ceLtp)}</td><td><b>${fmt(r.strike)}</b></td><td class="neg">₹${fmt(r.peLtp)}</td><td>${fmt(r.peOi)}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      ` : ''}
-    `;
-  } else {
-    $('ocBody').innerHTML = fno?.error ? `<span class="neg">⚠️ ${fno.error}</span>` : 'Waiting option scan…';
+  $('stockCount').textContent = String(list.length);
+  if (!list.length) {
+    $('stockActionBody').innerHTML = '<div class="sub">No matching stocks yet — tap ⟳ Scan.</div>';
+    return;
   }
 
-  // Pivots
-  $('pivIdx').textContent = selectedIndex;
-  const ohlc = idxSnap?.ohlc;
-  if (ohlc && ohlc.high > 0 && ohlc.low > 0 && ohlc.close > 0) {
-    const h = Number(ohlc.high), l = Number(ohlc.low), c = Number(ohlc.close);
-    const pp = (h + l + c) / 3;
-    const r1 = 2 * pp - l, s1 = 2 * pp - h;
-    const r2 = pp + (h - l), s2 = pp - (h - l);
-    const r3 = h + 2 * (pp - l), s3 = l - 2 * (h - pp);
-    $('pivBody').innerHTML = `
-      <div class="metrics-grid">
-        <div class="metric"><div class="label">Pivot (PP)</div><div class="val">${fmtNum(pp)}</div></div>
-        <div class="metric"><div class="label">R1 / S1</div><div class="val"><span class="pos">${fmtNum(r1)}</span> / <span class="neg">${fmtNum(s1)}</span></div></div>
-        <div class="metric"><div class="label">R2 / S2</div><div class="val"><span class="pos">${fmtNum(r2)}</span> / <span class="neg">${fmtNum(s2)}</span></div></div>
-        <div class="metric"><div class="label">R3 / S3</div><div class="val"><span class="pos">${fmtNum(r3)}</span> / <span class="neg">${fmtNum(s3)}</span></div></div>
+  $('stockActionBody').innerHTML = `<div class="stock-grid">${list.slice(0, 12).map((s) => {
+    const lo = Number(s.ohlc?.low || s.low12 || s.ltp);
+    const hi = Number(s.ohlc?.high || s.high12 || s.ltp);
+    const pct = hi > lo ? Math.max(5, Math.min(95, ((s.ltp - lo) / (hi - lo)) * 100)) : 50;
+    const isPos = (s.changePct || 0) >= 0;
+    const pCount = (s.patterns || []).length;
+    return `
+      <div class="st-card" data-open-sym="${s.symbol}">
+        <div class="st-sym"><span>${s.symbol}</span>${pCount ? `<span class="sub">🧩${pCount}</span>` : ''}</div>
+        <div class="st-price">
+          <span>₹${fmtNum(s.ltp)}</span>
+          <span class="${isPos ? 'pos' : 'neg'}" style="font-size:12px;">${isPos ? '+' : ''}${(s.changePct || 0).toFixed(2)}%</span>
+        </div>
+        <div class="range-bar">
+          <div class="range-fill ${isPos ? '' : 'neg-fill'}" style="width:${pct}%"></div>
+          <div class="range-dot" style="left:${pct}%"></div>
+        </div>
       </div>
     `;
-  } else {
-    $('pivBody').innerHTML = 'Waiting index OHLC data…';
-  }
-}
+  }).join('')}</div>`;
 
-function updateCalc() {
-  const cap = Number($('calcCap')?.value || 100000);
-  const risk = Number($('calcRisk')?.value || 1);
-  const entry = Number($('calcEntry')?.value || 100);
-  const sl = Number($('calcSl')?.value || 95);
-  const tgt = Number($('calcTarget')?.value || 112);
-  const riskAmt = (cap * risk) / 100;
-  const diff = Math.abs(entry - sl);
-  const qty = diff > 0 ? Math.floor(riskAmt / diff) : 0;
-  const rr = diff > 0 ? (Math.abs(tgt - entry) / diff).toFixed(2) : '—';
-  $('calcOut').innerHTML = `
-    <div class="metric"><div class="label">Qty</div><div class="val">${qty}</div></div>
-    <div class="metric"><div class="label">Max Risk</div><div class="val neg">₹${fmtNum(riskAmt)}</div></div>
-    <div class="metric"><div class="label">Reward</div><div class="val pos">₹${fmtNum(qty * Math.abs(tgt - entry))}</div></div>
-    <div class="metric"><div class="label">Risk : Reward</div><div class="val">1 : ${rr}</div></div>
-  `;
+  $('stockActionBody').querySelectorAll('[data-open-sym]').forEach((el) => {
+    el.onclick = () => openDetailModal(el.dataset.openSym);
+  });
 }
 
 async function loadGlobalMarkets() {
@@ -361,10 +456,9 @@ function renderGlobalMarkets() {
 async function loadCrypto() {
   if (cryptoState.loading) return;
   cryptoState.loading = true;
-  $('cryptoStatus').textContent = '⏳ Loading live Binance / CoinGecko prices…';
+  $('cryptoStatus').textContent = '⏳ Loading live Binance prices…';
   try {
     cryptoState.rows = await fetchCryptoTickers();
-    cryptoState.updatedAt = Date.now();
     cryptoState.error = '';
     $('cryptoStatus').textContent = `Live • ${cryptoState.rows.length} coins • Tap any coin for TF & Trade Plan`;
   } catch (e) {
@@ -373,6 +467,9 @@ async function loadCrypto() {
   } finally {
     cryptoState.loading = false;
     renderCrypto();
+    if (actionSegment === 'CRYPTO' && lastState) {
+      renderStockAction(Object.values(lastState.snapshots || {}).filter((s) => s.type === 'STOCK'), lastState.fno);
+    }
   }
 }
 
@@ -417,61 +514,39 @@ function render(state) {
   const snaps = state.snapshots || {};
   const idxSym = snaps[selectedIndex] ? selectedIndex : (INDEX_ORDER.find((s) => snaps[s]) || selectedIndex);
   const idx = snaps[idxSym];
+  const fno = state.fno;
+
   $('idxTitle').textContent = idxSym;
   if (idx) {
-    $('idxLtp').textContent = fmt(idx.ltp);
-    $('idxHigh').textContent = fmt(idx.high12);
-    $('idxLow').textContent = fmt(idx.low12);
+    const chg = Number(idx.changePct || 0);
+    $('idxLtpRow').innerHTML = `${fmtNum(idx.ltp)} <span class="${chg >= 0 ? 'pos' : 'neg'}" style="font-size:13px;">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span>`;
+    $('idxHigh').textContent = fmtNum(idx.high12);
+    $('idxLow').textContent = fmtNum(idx.low12);
+    $('idxPcr').textContent = `${fno?.pcr ?? '—'} / ${fno?.maxPain ? fmt(fno.maxPain) : '—'}`;
     const badge = $('idxSignal');
     badge.textContent = idx.signalLabel || idx.signal || 'Waiting';
     badge.className = 'sig-badge sig-' + (idx.signal || 'WAIT_12PM');
     $('patternChips').innerHTML = (idx.patterns || []).map((p) =>
       `<span class="chip" data-open-sym="${idxSym}">${p.label}</span>`).join('');
   } else {
-    $('idxLtp').textContent = '—';
+    $('idxLtpRow').textContent = '—';
     $('idxHigh').textContent = '—';
     $('idxLow').textContent = '—';
+    $('idxPcr').textContent = '—';
     $('idxSignal').textContent = 'Waiting';
     $('patternChips').innerHTML = '';
   }
-  $('idxCard').onclick = () => openDetailModal(idxSym);
 
-  const fno = state.fno;
-  if (fno?.error) {
-    $('fnoBody').innerHTML = `<span style="color:#f87171">⚠️ ${fno.error}</span>`;
-  } else if (fno?.ce || fno?.pe) {
-    $('fnoExpiry').textContent = fno.expiry ? 'Exp ' + fno.expiry : '';
-    const row = (side, r) => r ? `<div class="row-item"><span>${side} ${fmt(r.strike)}</span><span>Prem ₹${fmt(r.ltp)} <b class="${r.changePct >= 0 ? 'pos' : 'neg'}">${r.changePct >= 0 ? '+' : ''}${(r.changePct || 0).toFixed(1)}%</b></span></div>` : '';
-    const pcrLine = fno.pcr != null ? ` · PCR <b>${fno.pcr}</b>` : '';
-    const mpLine = fno.maxPain ? ` · MaxPain <b>${fmt(fno.maxPain)}</b>` : '';
-    $('fnoBody').innerHTML = row('CE', fno.ce) + row('PE', fno.pe) + `<div class="sub">ATM ${fmt(fno.atmStrike)}${pcrLine}${mpLine}</div>`;
-  }
+  const allStocks = Object.values(snaps).filter((s) => s.type === 'STOCK');
+  renderStockAction(allStocks, fno);
 
   const comms = Object.values(snaps).filter((s) => s.type === 'COMMODITY');
   $('commBody').innerHTML = comms.length ? comms.map((s) =>
-    `<div class="row-item" data-open-sym="${s.symbol}"><span><b>${s.symbol}</b></span><span>₹${fmt(s.ltp)} <b class="${s.changePct >= 0 ? 'pos' : 'neg'}">${(s.changePct || 0).toFixed(1)}%</b></span><span class="sig-badge sig-${s.signal}">${s.signalLabel || s.signal}</span></div>`).join('')
+    `<div class="row-item" data-open-sym="${s.symbol}"><span><b>${s.symbol}</b></span><span>₹${fmtNum(s.ltp)} <b class="${s.changePct >= 0 ? 'pos' : 'neg'}">${(s.changePct || 0).toFixed(1)}%</b></span><span class="sig-badge sig-${s.signal}">${s.signalLabel || s.signal}</span></div>`).join('')
     : 'MCX data waiting… (market hours me aayega)';
 
-  const allStocks = Object.values(snaps).filter((s) => s.type === 'STOCK');
-  let stocks = [...allStocks];
-  if (stockQuery) {
-    const q = stockQuery.toUpperCase();
-    stocks = stocks.filter((s) => s.symbol.includes(q));
-  }
-  if (stockFilter === 'SIG') stocks = stocks.filter((s) => s.signal && s.signal !== 'WAIT_12PM' && s.signal !== 'INSIDE_RANGE');
-  if (stockFilter === 'PAT') stocks = stocks.filter((s) => (s.patterns || []).length > 0);
-  stocks.sort((a, b) => Math.abs(b.changePct || 0) - Math.abs(a.changePct || 0));
-  $('stockCount').textContent = String(stocks.length);
-
-  $('stockBody').innerHTML = stocks.length ? stocks.map((s) => {
-    const pCount = (s.patterns || []).length;
-    return `<div class="row-item" data-open-sym="${s.symbol}"><span><b>${s.symbol}</b>${pCount ? ` <span class="sub">🧩${pCount}</span>` : ''}</span><span>₹${fmt(s.ltp)}</span><span class="${s.changePct >= 0 ? 'pos' : 'neg'}">${(s.changePct || 0).toFixed(2)}%</span><span class="sig-badge sig-${s.signal}">${s.signalLabel || s.signal}</span></div>`;
-  }).join('') : 'No matching stocks';
-
-  renderScreeners(allStocks, idx, fno);
-
   const alerts = state.alerts || [];
-  $('tabSignalsBtn').textContent = `🔔 Signals (${alerts.length})`;
+  $('navSigLbl').textContent = `Signals (${alerts.length})`;
   $('sigCountLabel').textContent = String(alerts.length);
   $('alertsBody').innerHTML = alerts.length ? alerts.slice(0, 40).map((a, i) =>
     `<div class="alert-item" data-alert-idx="${i}"><b>${a.symbol}</b> <span class="sig-badge sig-${a.signal}">${a.signalLabel || a.signal}</span><div class="detail">${a.detail || ''}</div></div>`).join('')
@@ -501,15 +576,15 @@ function startPolling() {
   pollTimer = setInterval(() => { refresh(); }, 5000);
 }
 
-document.querySelectorAll('.tab-btn').forEach((b) => {
+document.querySelectorAll('.nav-btn').forEach((b) => {
   b.onclick = () => switchTab(b.dataset.tab);
 });
 
-document.querySelectorAll('[data-filter]').forEach((b) => {
+document.querySelectorAll('[data-seg]').forEach((b) => {
   b.onclick = () => {
-    stockFilter = b.dataset.filter;
-    document.querySelectorAll('[data-filter]').forEach((x) => x.classList.toggle('active', x === b));
-    if (lastState) render(lastState);
+    actionSegment = b.dataset.seg;
+    document.querySelectorAll('[data-seg]').forEach((x) => x.classList.toggle('active', x === b));
+    if (lastState) renderStockAction(Object.values(lastState.snapshots || {}).filter((s) => s.type === 'STOCK'), lastState.fno);
   };
 });
 
@@ -517,8 +592,23 @@ document.querySelectorAll('[data-scr]').forEach((b) => {
   b.onclick = () => {
     screenerTab = b.dataset.scr;
     document.querySelectorAll('[data-scr]').forEach((x) => x.classList.toggle('active', x === b));
-    if (lastState) render(lastState);
+    if (lastState) renderStockAction(Object.values(lastState.snapshots || {}).filter((s) => s.type === 'STOCK'), lastState.fno);
   };
+});
+
+document.querySelectorAll('[data-scr-jump]').forEach((b) => {
+  b.onclick = () => {
+    actionSegment = 'ALL';
+    screenerTab = b.dataset.scrJump;
+    document.querySelectorAll('[data-seg]').forEach((x) => x.classList.toggle('active', x.dataset.seg === 'ALL'));
+    document.querySelectorAll('[data-scr]').forEach((x) => x.classList.toggle('active', x.dataset.scr === screenerTab));
+    if (lastState) renderStockAction(Object.values(lastState.snapshots || {}).filter((s) => s.type === 'STOCK'), lastState.fno);
+    $('stockActionControls').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+});
+
+document.querySelectorAll('[data-tool]').forEach((b) => {
+  b.onclick = (e) => { e.stopPropagation(); openToolModal(b.dataset.tool); };
 });
 
 document.querySelectorAll('[data-greg]').forEach((b) => {
@@ -529,9 +619,14 @@ document.querySelectorAll('[data-greg]').forEach((b) => {
   };
 });
 
+$('idxCard').onclick = (e) => {
+  if (e.target.closest('button')) return;
+  openDetailModal(selectedIndex);
+};
+
 $('stockSearch').oninput = (e) => {
   stockQuery = e.target.value.trim();
-  if (lastState) render(lastState);
+  if (lastState) renderStockAction(Object.values(lastState.snapshots || {}).filter((s) => s.type === 'STOCK'), lastState.fno);
 };
 
 $('cryptoSearch').oninput = (e) => {
@@ -544,14 +639,10 @@ $('btnRefreshGlobal').onclick = () => loadGlobalMarkets();
 $('btnRefresh').onclick = () => triggerCloudManualScan(false).catch((e) => { $('statusLine').textContent = '⚠️ ' + e.message; });
 $('btnManualPatterns').onclick = () => triggerCloudManualScan(true).catch((e) => { $('statusLine').textContent = '⚠️ ' + e.message; });
 
-['calcCap', 'calcRisk', 'calcEntry', 'calcSl', 'calcTarget'].forEach((id) => {
-  $(id)?.addEventListener('input', updateCalc);
-});
-
 $('btnSave').onclick = async () => {
   saveSettings();
   await refresh();
-  switchTab('radar');
+  switchTab('home');
   startPolling();
 };
 
@@ -594,6 +685,6 @@ if (btnPushToken) {
 
 syncSettingsInputs();
 renderIndexBar();
-updateCalc();
 refresh();
+loadGlobalMarkets();
 startPolling();

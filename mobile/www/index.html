@@ -3,62 +3,112 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>12PM + Pattern Radar</title>
+<title>12PM Radar</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header class="topbar">
   <div class="topbar-row">
-    <div class="brand">📊 12PM + Pattern Radar</div>
+    <div class="brand">
+      <div class="brand-dot">N</div>
+      <span>12PM Radar</span>
+    </div>
     <div style="display:flex;gap:6px;">
-      <button id="btnManualPatterns" class="btn" title="Force Pattern & Option Scan">🧩 Patterns</button>
-      <button id="btnRefresh" class="btn amber">⟳ Scan</button>
+      <button id="btnManualPatterns" class="btn">🧩 Patterns</button>
+      <button id="btnRefresh" class="btn blue">⟳ Scan</button>
     </div>
   </div>
   <div id="statusLine" class="status-line">☁️ Cloud Sync • Connecting…</div>
-  <nav class="tabbar">
-    <button class="tab-btn active" data-tab="radar">📡 Radar</button>
-    <button class="tab-btn" data-tab="signals" id="tabSignalsBtn">🔔 Signals (0)</button>
-    <button class="tab-btn" data-tab="screeners">📊 Screeners</button>
-    <button class="tab-btn" data-tab="crypto">🪙 Crypto</button>
-    <button class="tab-btn" data-tab="settings">⚙️ Settings</button>
-  </nav>
 </header>
 
 <main id="content">
-  <!-- TAB 1: LIVE RADAR -->
-  <div id="paneRadar">
+  <!-- TAB 1: HOME (NiftyTrader-style Live Dashboard) -->
+  <div id="paneHome">
     <div class="idx-bar" id="idxBar"></div>
 
-    <section class="card" id="idxCard">
-      <div class="row-between"><strong id="idxTitle">NIFTY</strong><span id="idxSignal" class="sig-badge sig-WAIT_12PM">Waiting</span></div>
+    <section class="card idx-hero" id="idxCard">
+      <div class="row-between">
+        <div>
+          <strong id="idxTitle" style="font-size:16px;">NIFTY 50</strong>
+          <div id="idxLtpRow" style="font-size:20px;font-weight:900;margin-top:2px;">—</div>
+        </div>
+        <span id="idxSignal" class="sig-badge sig-WAIT_12PM">Waiting</span>
+      </div>
       <div class="metrics">
-        <div><span>LTP</span><strong id="idxLtp">—</strong></div>
         <div><span>12PM High</span><strong class="pos" id="idxHigh">—</strong></div>
         <div><span>12PM Low</span><strong class="neg" id="idxLow">—</strong></div>
+        <div><span>PCR / MaxPain</span><strong id="idxPcr">—</strong></div>
       </div>
       <div id="patternChips" class="chips"></div>
-    </section>
-
-    <section class="card" id="fnoCard">
-      <div class="row-between"><strong>🎯 F&amp;O Momentum — ATM Options</strong><span id="fnoExpiry" class="sub"></span></div>
-      <div id="fnoBody" class="sub" style="margin-top:6px;">Waiting first scan…</div>
+      <div class="quick-links">
+        <button class="qlink" data-tool="OC">Index OI</button>
+        <button class="qlink" data-tool="PCR">PCR</button>
+        <button class="qlink" data-tool="CHAIN">Chain</button>
+        <button class="qlink" data-tool="PIVOTS">Pivots</button>
+        <button class="qlink" data-tool="CALC">Calculator</button>
+      </div>
     </section>
 
     <section class="card">
-      <strong>🥇 Commodity (MCX)</strong>
+      <div class="row-between">
+        <strong>Stock Market Action</strong>
+        <span id="stockCount" class="sub">0</span>
+      </div>
+      <div class="seg-bar">
+        <button class="seg-btn active" data-seg="ALL">All</button>
+        <button class="seg-btn" data-seg="FNO">F&amp;O</button>
+        <button class="seg-btn" data-seg="CRYPTO">Crypto</button>
+      </div>
+      <div id="stockActionControls">
+        <div class="scr-bar">
+          <button class="filter-pill active" data-scr="GAINERS">Top Gainers</button>
+          <button class="filter-pill" data-scr="LOSERS">Top Losers</button>
+          <button class="filter-pill" data-scr="OPEN_LOW">Same Open &amp; Low</button>
+          <button class="filter-pill" data-scr="OPEN_HIGH">Same Open &amp; High</button>
+          <button class="filter-pill" data-scr="BREAKOUT">12PM Breakout</button>
+          <button class="filter-pill" data-scr="PATTERNS">Patterns</button>
+        </div>
+        <input id="stockSearch" placeholder="Search stock (e.g. RELIANCE, TRENT)…" style="margin-top:4px;padding:8px 10px;font-size:13px;" />
+      </div>
+      <div id="stockActionBody" style="margin-top:8px;">Loading…</div>
+    </section>
+
+    <section class="card">
+      <strong>Option Chain Analysis</strong>
+      <div class="tile-grid">
+        <div class="tile" data-tool="OC"><div class="tile-ico">📊</div><div class="tile-lbl">Derivative Summary</div></div>
+        <div class="tile" data-tool="PCR"><div class="tile-ico">⚖️</div><div class="tile-lbl">Call vs Put OI</div></div>
+        <div class="tile" data-tool="MAXPAIN"><div class="tile-ico">🎯</div><div class="tile-lbl">Options Max Pain</div></div>
+        <div class="tile" data-tool="CHAIN"><div class="tile-ico">🔗</div><div class="tile-lbl">Option Chain</div></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <strong>Screeners &amp; Tools</strong>
+      <div class="tile-grid">
+        <div class="tile" data-scr-jump="BREAKOUT"><div class="tile-ico">⚡</div><div class="tile-lbl">Intraday Breakout</div></div>
+        <div class="tile" data-scr-jump="PATTERNS"><div class="tile-ico">🧩</div><div class="tile-lbl">Pattern Scanner</div></div>
+        <div class="tile" data-tool="PIVOTS"><div class="tile-ico">📐</div><div class="tile-lbl">Trading Levels</div></div>
+        <div class="tile" data-tool="CALC"><div class="tile-ico">🧮</div><div class="tile-lbl">Calculators</div></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row-between"><strong>🥇 Commodities (MCX)</strong><span class="sub">12PM Radar</span></div>
       <div id="commBody" class="sub" style="margin-top:6px;">Loading…</div>
     </section>
 
     <section class="card">
-      <div class="row-between"><strong>⚡ High-Momentum Stocks</strong><span id="stockCount" class="sub">0</span></div>
-      <div class="filter-row">
-        <input id="stockSearch" placeholder="Search stock…" />
-        <button class="filter-pill active" data-filter="ALL">All</button>
-        <button class="filter-pill" data-filter="SIG">12PM</button>
-        <button class="filter-pill" data-filter="PAT">Patterns</button>
+      <div class="row-between">
+        <strong>Global Markets</strong>
+        <button id="btnRefreshGlobal" class="btn">⟳</button>
       </div>
-      <div id="stockBody" class="sub" style="margin-top:6px;">Loading…</div>
+      <div class="seg-bar" style="margin-top:8px;">
+        <button class="seg-btn active" data-greg="US">US</button>
+        <button class="seg-btn" data-greg="Europe">Europe</button>
+        <button class="seg-btn" data-greg="Asia">Asia</button>
+      </div>
+      <div id="globalBody" class="sub" style="margin-top:8px;">Loading global markets…</div>
     </section>
   </div>
 
@@ -70,79 +120,26 @@
     </section>
   </div>
 
-  <!-- TAB 3: SCREENERS, OPTION CHAIN, PIVOTS, GLOBAL & CALCULATOR -->
-  <div id="paneScreeners" class="hidden">
-    <section class="card">
-      <div class="row-between"><strong>📊 Live Stock Screeners</strong><span id="scrCount" class="sub">0</span></div>
-      <div class="scr-bar">
-        <button class="filter-pill active" data-scr="GAINERS">🔥 Gainers</button>
-        <button class="filter-pill" data-scr="LOSERS">📉 Losers</button>
-        <button class="filter-pill" data-scr="OPEN_LOW">🟢 Open=Low</button>
-        <button class="filter-pill" data-scr="OPEN_HIGH">🔴 Open=High</button>
-        <button class="filter-pill" data-scr="BREAKOUT">⚡ Breakouts</button>
-        <button class="filter-pill" data-scr="PATTERNS">🧩 Patterns</button>
-      </div>
-      <div id="scrBody" class="sub">Loading…</div>
-    </section>
-
-    <section class="card">
-      <div class="row-between"><strong>🎯 Option Chain Analysis</strong><span id="ocMeta" class="sub"></span></div>
-      <div id="ocBody" class="sub" style="margin-top:6px;">Waiting option scan…</div>
-    </section>
-
-    <section class="card">
-      <div class="row-between"><strong>📐 Trading Levels (Pivots)</strong><span id="pivIdx" class="sub"></span></div>
-      <div id="pivBody" class="sub" style="margin-top:6px;">Waiting index data…</div>
-    </section>
-
-    <section class="card">
-      <div class="row-between">
-        <strong>🌍 Global Markets (Live)</strong>
-        <button id="btnRefreshGlobal" class="btn">⟳</button>
-      </div>
-      <div class="scr-bar" style="margin-top:6px;">
-        <button class="filter-pill active" data-greg="US">US</button>
-        <button class="filter-pill" data-greg="Europe">Europe</button>
-        <button class="filter-pill" data-greg="Asia">Asia</button>
-      </div>
-      <div id="globalBody" class="sub">Tap ⟳ to load live global markets…</div>
-    </section>
-
-    <section class="card">
-      <strong>🧮 Position Size &amp; Risk-Reward Calculator</strong>
-      <div class="metrics-grid">
-        <label>Capital (₹)<input id="calcCap" type="number" value="100000"></label>
-        <label>Risk (%)<input id="calcRisk" type="number" step="0.1" value="1"></label>
-        <label>Entry (₹)<input id="calcEntry" type="number" step="0.05" value="100"></label>
-        <label>Stop Loss (₹)<input id="calcSl" type="number" step="0.05" value="95"></label>
-      </div>
-      <label>Target (₹)<input id="calcTarget" type="number" step="0.05" value="112"></label>
-      <div id="calcOut" class="metrics-grid" style="margin-top:10px;"></div>
-    </section>
-  </div>
-
-  <!-- TAB 4: CRYPTO (100% LIVE KEYLESS) -->
+  <!-- TAB 3: CRYPTO -->
   <div id="paneCrypto" class="hidden">
     <section class="card">
       <div class="row-between">
         <strong>🪙 Live Crypto Market (Keyless)</strong>
-        <button id="btnRefreshCrypto" class="btn">⟳ Refresh</button>
+        <button id="btnRefreshCrypto" class="btn blue">⟳ Refresh</button>
       </div>
-      <div class="filter-row">
-        <input id="cryptoSearch" placeholder="Search BTC, ETH, SOL…" />
-      </div>
-      <div id="cryptoStatus" class="sub" style="margin-top:4px;">Tap Refresh or open tab to load…</div>
-      <div id="cryptoBody" class="sub" style="margin-top:6px;">Loading…</div>
+      <input id="cryptoSearch" placeholder="Search BTC, ETH, SOL…" style="margin-top:8px;padding:8px 10px;font-size:13px;" />
+      <div id="cryptoStatus" class="sub" style="margin-top:6px;">Loading live prices…</div>
+      <div id="cryptoBody" style="margin-top:6px;"></div>
     </section>
   </div>
 
-  <!-- TAB 5: SETTINGS -->
+  <!-- TAB 4: SETTINGS -->
   <div id="paneSettings" class="hidden">
     <section class="card">
       <strong>⚙️ Cloud Connection</strong>
       <label>Cloud Server URL<input id="inpUrl" type="url"></label>
       <label>Desk Passcode<input id="inpPass" type="password" autocomplete="off"></label>
-      <button id="btnSave" class="btn amber" style="width:100%;margin-top:12px;">💾 Save &amp; Connect</button>
+      <button id="btnSave" class="btn blue" style="width:100%;margin-top:12px;">💾 Save &amp; Connect</button>
     </section>
 
     <section class="card">
@@ -166,9 +163,16 @@
       <p id="pushMsg" class="sub" style="margin-top:6px;"></p>
     </section>
 
-    <p class="sub foot">Ye tool sirf technical analysis signals deta hai, financial advice nahi. Trading se pehle apni research karo.</p>
+    <p class="sub foot">Ye tool sirf technical analysis signals deta hai, financial advice nahi.</p>
   </div>
 </main>
+
+<nav class="bottom-nav">
+  <button class="nav-btn active" data-tab="home"><span class="nav-ico">🏠</span><span>Home</span></button>
+  <button class="nav-btn" data-tab="signals"><span class="nav-ico">🔔</span><span id="navSigLbl">Signals</span></button>
+  <button class="nav-btn" data-tab="crypto"><span class="nav-ico">🪙</span><span>Crypto</span></button>
+  <button class="nav-btn" data-tab="settings"><span class="nav-ico">⚙️</span><span>Settings</span></button>
+</nav>
 
 <div id="detailOverlay" class="detail-overlay hidden">
   <div class="detail-box" id="detailBox"></div>
