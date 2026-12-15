@@ -498,7 +498,7 @@ async function refresh() {
 
 function startPolling() {
   if (pollTimer) clearInterval(pollTimer);
-  pollTimer = setInterval(() => { refresh(); }, 10000);
+  pollTimer = setInterval(() => { refresh(); }, 5000);
 }
 
 document.querySelectorAll('.tab-btn').forEach((b) => {

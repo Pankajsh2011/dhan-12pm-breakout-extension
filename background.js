@@ -300,13 +300,13 @@ async function runMarketScan({ forceIntradayBackfill = false, scanPatterns = fal
       }
     }
 
-    // 3. Pattern scan on top 6 highest-momentum stocks (every 60s or on demand)
+    // 3. Pattern scan on top 6 highest-momentum stocks in parallel (every 60s or on demand)
     if (shouldScanPatterns) {
       const topMomentum = [...stockRows]
         .sort((a, b) => Math.abs(b.result.changePct || 0) - Math.abs(a.result.changePct || 0))
         .slice(0, 6);
 
-      for (const { st, result, ltp, ohlc } of topMomentum) {
+      await Promise.allSettled(topMomentum.map(async ({ st, result, ltp }) => {
         try {
           const intra = await fetchIntradayCandlesUnified(config, {
             securityId: st.securityId,
@@ -352,7 +352,7 @@ async function runMarketScan({ forceIntradayBackfill = false, scanPatterns = fal
             }
           }
         } catch (_) {}
-      }
+      }));
       state.lastPatternScanAt = now;
     }
 

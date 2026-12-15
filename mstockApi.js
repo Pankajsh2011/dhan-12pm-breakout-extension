@@ -418,7 +418,8 @@ async function getMstockOptionContracts({ apiType, apiKey, accessToken, todayStr
   const headers = buildMstockHeaders({ apiType, apiKey, accessToken });
   const res = await fetch(`${MSTOCK_BASE}/typea/instruments/scriptmaster`, {
     method: 'GET',
-    headers
+    headers,
+    signal: AbortSignal.timeout(15000)
   });
   if (!res.ok) {
     throw new Error(`mStock ScriptMaster Error (${res.status})`);
@@ -443,8 +444,11 @@ async function getMstockOptionContracts({ apiType, apiKey, accessToken, todayStr
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
-    if (!line) continue;
-    const cols = parseCsvLine(line);
+    if (!line || (!line.includes('NFO') && !line.includes('BFO'))) continue;
+    if (!line.includes(',CE,') && !line.includes(',PE,') && !line.endsWith(',CE') && !line.endsWith(',PE')) {
+      if (!line.includes('CE') && !line.includes('PE')) continue;
+    }
+    const cols = line.includes('"') ? parseCsvLine(line) : line.split(',').map((s) => s.trim());
     const optType = (cols[idxType] || '').toUpperCase();
     if (optType !== 'CE' && optType !== 'PE') continue;
 

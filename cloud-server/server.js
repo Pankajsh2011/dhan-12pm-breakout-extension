@@ -242,7 +242,7 @@ async function runCloudScan(forcePatterns = false) {
       const top6 = [...stockRows]
         .sort((a, b) => Math.abs(b.result.changePct || 0) - Math.abs(a.result.changePct || 0))
         .slice(0, 6);
-      for (const { st, result, ltp } of top6) {
+      await Promise.allSettled(top6.map(async ({ st, result, ltp }) => {
         try {
           const intra = await fetchIntradayCandlesUnified(config, {
             securityId: st.securityId,
@@ -288,7 +288,7 @@ async function runCloudScan(forcePatterns = false) {
             }
           }
         } catch (_) {}
-      }
+      }));
       state.lastPatternScanAt = now;
     }
 
@@ -439,7 +439,10 @@ async function fetchGlobalMarketsCached() {
   const results = await Promise.allSettled(
     GLOBAL_SYMBOLS.map(async (g) => {
       const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(g.ticker)}?interval=1d&range=2d`;
-      const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      const r = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(5000)
+      });
       const j = await r.json().catch(() => ({}));
       const meta = j?.chart?.result?.[0]?.meta;
       const price = Number(meta?.regularMarketPrice || 0);
