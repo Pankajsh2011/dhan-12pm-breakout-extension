@@ -393,7 +393,20 @@ async function runMarketScan({ forceIntradayBackfill = false, scanPatterns = fal
               config,
               now
             });
-            state.fno = { expiry: res.expiry, atmStrike: ev.atmStrike, ce: ev.ce, pe: ev.pe, updatedAt: now };
+            state.fno = {
+              expiry: res.expiry,
+              atmStrike: ev.atmStrike,
+              ce: ev.ce,
+              pe: ev.pe,
+              pcr: ev.pcr,
+              totalCeOi: ev.totalCeOi,
+              totalPeOi: ev.totalPeOi,
+              maxCeOiStrike: ev.maxCeOiStrike,
+              maxPeOiStrike: ev.maxPeOiStrike,
+              maxPain: ev.maxPain,
+              strikes: ev.strikes,
+              updatedAt: now
+            };
             for (const signal of ev.signals) {
               const pKey = `${config.selectedIndexKey}-${signal.code}`;
               const lastAt = state.detectorStates[pKey]?.lastAlertAt || 0;

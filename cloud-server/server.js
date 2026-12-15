@@ -329,7 +329,20 @@ async function runCloudScan(forcePatterns = false) {
               config,
               now
             });
-            state.fno = { expiry: res.expiry, atmStrike: ev.atmStrike, ce: ev.ce, pe: ev.pe, updatedAt: now };
+            state.fno = {
+              expiry: res.expiry,
+              atmStrike: ev.atmStrike,
+              ce: ev.ce,
+              pe: ev.pe,
+              pcr: ev.pcr,
+              totalCeOi: ev.totalCeOi,
+              totalPeOi: ev.totalPeOi,
+              maxCeOiStrike: ev.maxCeOiStrike,
+              maxPeOiStrike: ev.maxPeOiStrike,
+              maxPain: ev.maxPain,
+              strikes: ev.strikes,
+              updatedAt: now
+            };
             for (const signal of ev.signals) {
               const pKey = `${config.selectedIndexKey}-${signal.code}`;
               const lastAt = state.detectorStates[pKey]?.lastAlertAt || 0;
@@ -408,6 +421,41 @@ async function runCloudScan(forcePatterns = false) {
   }
 }
 
+const GLOBAL_SYMBOLS = [
+  { region: 'US', name: 'DOW JONES', ticker: '^DJI' },
+  { region: 'US', name: 'NASDAQ', ticker: '^IXIC' },
+  { region: 'US', name: 'S&P 500', ticker: '^GSPC' },
+  { region: 'Europe', name: 'FTSE 100', ticker: '^FTSE' },
+  { region: 'Europe', name: 'DAX', ticker: '^GDAXI' },
+  { region: 'Asia', name: 'NIKKEI 225', ticker: '^N225' },
+  { region: 'Asia', name: 'HANG SENG', ticker: '^HSI' }
+];
+let globalCache = { at: 0, markets: [] };
+
+async function fetchGlobalMarketsCached() {
+  if (Date.now() - globalCache.at < 60000 && globalCache.markets.length) {
+    return globalCache.markets;
+  }
+  const results = await Promise.allSettled(
+    GLOBAL_SYMBOLS.map(async (g) => {
+      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(g.ticker)}?interval=1d&range=2d`;
+      const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      const j = await r.json().catch(() => ({}));
+      const meta = j?.chart?.result?.[0]?.meta;
+      const price = Number(meta?.regularMarketPrice || 0);
+      const prev = Number(meta?.chartPreviousClose || meta?.previousClose || price || 1);
+      const change = price - prev;
+      const changePct = prev > 0 ? (change / prev) * 100 : 0;
+      return { ...g, price, change, changePct };
+    })
+  );
+  const markets = results
+    .filter((r) => r.status === 'fulfilled' && r.value.price > 0)
+    .map((r) => r.value);
+  if (markets.length) globalCache = { at: Date.now(), markets };
+  return markets.length ? markets : globalCache.markets;
+}
+
 function sendJson(res, code, body) {
   res.writeHead(code, {
     'Content-Type': 'application/json',
@@ -441,6 +489,33 @@ const server = http.createServer(async (req, res) => {
 
   if (req.url === '/api/state' && req.method === 'GET') {
     return sendJson(res, 200, { ok: true, state });
+  }
+
+  if (req.url === '/api/scan' && req.method === 'POST') {
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', async () => {
+      try {
+        const body = JSON.parse(raw || '{}');
+        if (body.selectedIndexKey) config.selectedIndexKey = String(body.selectedIndexKey);
+        if (body.patternInterval) config.patternInterval = String(body.patternInterval);
+        if (body.forceOptions) state.lastOptionScanAt = 0;
+        await runCloudScan(true);
+        return sendJson(res, 200, { ok: true, state });
+      } catch (e) {
+        return sendJson(res, 500, { ok: false, error: e.message });
+      }
+    });
+    return;
+  }
+
+  if (req.url === '/api/global' && req.method === 'GET') {
+    try {
+      const markets = await fetchGlobalMarketsCached();
+      return sendJson(res, 200, { ok: true, markets });
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, error: e.message });
+    }
   }
 
   if (req.url === '/api/config' && req.method === 'POST') {

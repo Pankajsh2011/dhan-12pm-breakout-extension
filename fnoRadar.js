@@ -118,7 +118,69 @@ export function evaluateOptionMomentum({ indexKey, indexSnap, chain, prevFno = {
       signals.push({ code: 'OPT_FAST_PE', label: `Fast PE Move ${pe.changePct >= 0 ? 'Up' : 'Down'} ${pe.strike}`, bias: pe.changePct >= 0 ? 'BULLISH' : 'BEARISH', side: 'PE', strike: pe.strike, premium: pe.ltp, detail: `ATM PE premium ${pe.changePct >= 0 ? '+' : ''}${pe.changePct.toFixed(1)}% vs prev close (spot ${Math.round(idxLtp)}).` });
     }
   }
-  return { spot, atmStrike: ce?.strike ?? pe?.strike ?? null, ce, pe, signals, updatedAt: now };
+  const totalCeOi = chain.ce.reduce((a, r) => a + (Number(r.oi) || 0), 0);
+  const totalPeOi = chain.pe.reduce((a, r) => a + (Number(r.oi) || 0), 0);
+  const pcr = totalCeOi > 0 ? Number((totalPeOi / totalCeOi).toFixed(2)) : null;
+
+  let maxCeOiRow = null;
+  for (const r of chain.ce) {
+    if (!maxCeOiRow || (r.oi || 0) > (maxCeOiRow.oi || 0)) maxCeOiRow = r;
+  }
+  let maxPeOiRow = null;
+  for (const r of chain.pe) {
+    if (!maxPeOiRow || (r.oi || 0) > (maxPeOiRow.oi || 0)) maxPeOiRow = r;
+  }
+
+  // Merge strikes for chain table & Max Pain calculation
+  const strikeMap = new Map();
+  for (const r of chain.ce) {
+    if (!r.strike) continue;
+    const cur = strikeMap.get(r.strike) || { strike: r.strike, ceLtp: 0, ceOi: 0, peLtp: 0, peOi: 0 };
+    cur.ceLtp = r.ltp || 0;
+    cur.ceOi = r.oi || 0;
+    strikeMap.set(r.strike, cur);
+  }
+  for (const r of chain.pe) {
+    if (!r.strike) continue;
+    const cur = strikeMap.get(r.strike) || { strike: r.strike, ceLtp: 0, ceOi: 0, peLtp: 0, peOi: 0 };
+    cur.peLtp = r.ltp || 0;
+    cur.peOi = r.oi || 0;
+    strikeMap.set(r.strike, cur);
+  }
+  const allStrikes = [...strikeMap.values()].sort((a, b) => a.strike - b.strike);
+  let maxPain = null;
+  if (allStrikes.length && (totalCeOi > 0 || totalPeOi > 0)) {
+    let bestLoss = Infinity;
+    for (const cand of allStrikes) {
+      let loss = 0;
+      for (const row of allStrikes) {
+        if (cand.strike > row.strike) loss += (cand.strike - row.strike) * row.ceOi;
+        if (cand.strike < row.strike) loss += (row.strike - cand.strike) * row.peOi;
+      }
+      if (loss < bestLoss) { bestLoss = loss; maxPain = cand.strike; }
+    }
+  }
+  const atm = ce?.strike ?? pe?.strike ?? spot;
+  const strikes = allStrikes
+    .sort((a, b) => Math.abs(a.strike - atm) - Math.abs(b.strike - atm))
+    .slice(0, 9)
+    .sort((a, b) => a.strike - b.strike);
+
+  return {
+    spot,
+    atmStrike: ce?.strike ?? pe?.strike ?? null,
+    ce,
+    pe,
+    pcr,
+    totalCeOi,
+    totalPeOi,
+    maxCeOiStrike: maxCeOiRow?.oi > 0 ? maxCeOiRow.strike : null,
+    maxPeOiStrike: maxPeOiRow?.oi > 0 ? maxPeOiRow.strike : null,
+    maxPain,
+    strikes,
+    signals,
+    updatedAt: now
+  };
 }
 
 export function enabledCommodities() {

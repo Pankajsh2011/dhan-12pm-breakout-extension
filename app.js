@@ -5,7 +5,11 @@ import { fetchCryptoTickers, analyzeCoin } from './crypto.js';
 
 const root = document.getElementById('app');
 
-let activeTab = 'radar'; // 'radar' | 'signals' | 'settings'
+let activeTab = 'radar'; // 'radar' | 'signals' | 'screeners' | 'settings' | 'crypto'
+let stockFilter = 'ALL'; // 'ALL' | 'SIGNALS' | 'PATTERNS' | 'ALIGNED'
+let screenerTab = 'GAINERS'; // 'GAINERS' | 'LOSERS' | 'OPEN_LOW' | 'OPEN_HIGH' | 'BREAKOUT' | 'PATTERNS'
+let globalMarkets = { loading: false, at: 0, region: 'US', rows: [], error: '' };
+let calcState = { capital: 100000, riskPct: 1, entry: 100, sl: 95, target: 112 };
 let stockFilter = 'ALL'; // 'ALL' | 'SIGNALS' | 'PATTERNS' | 'ALIGNED'
 let searchQuery = '';
 let config = { ...DEFAULT_CONFIG };
@@ -41,6 +45,210 @@ function playChime(isBullish) {
 function formatNum(n) {
   if (!Number.isFinite(Number(n))) return '—';
   return Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function computePivots(ohlc) {
+  if (!ohlc) return null;
+  const h = Number(ohlc.high || 0);
+  const l = Number(ohlc.low || 0);
+  const c = Number(ohlc.close || 0);
+  if (h <= 0 || l <= 0 || c <= 0) return null;
+  const pp = (h + l + c) / 3;
+  return {
+    pp,
+    r1: 2 * pp - l,
+    s1: 2 * pp - h,
+    r2: pp + (h - l),
+    s2: pp - (h - l),
+    r3: h + 2 * (pp - l),
+    s3: l - 2 * (h - pp)
+  };
+}
+
+async function loadGlobalMarkets(force = false) {
+  if (globalMarkets.loading) return;
+  if (!force && Date.now() - globalMarkets.at < 60000 && globalMarkets.rows.length) return;
+  globalMarkets.loading = true;
+  globalMarkets.error = '';
+  if (activeTab === 'screeners') render();
+  try {
+    if (config.mode === 'CLOUD' && config.cloudUrl) {
+      const r = await fetch(`${config.cloudUrl}/api/global`, { headers: { 'x-desk-key': config.deskKey || '' } });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      globalMarkets.rows = j.markets || [];
+    } else {
+      const syms = [
+        { region: 'US', name: 'DOW JONES', ticker: '^DJI' },
+        { region: 'US', name: 'NASDAQ', ticker: '^IXIC' },
+        { region: 'US', name: 'S&P 500', ticker: '^GSPC' },
+        { region: 'Europe', name: 'FTSE 100', ticker: '^FTSE' },
+        { region: 'Europe', name: 'DAX', ticker: '^GDAXI' },
+        { region: 'Asia', name: 'NIKKEI 225', ticker: '^N225' },
+        { region: 'Asia', name: 'HANG SENG', ticker: '^HSI' }
+      ];
+      const res = await Promise.allSettled(syms.map(async (g) => {
+        const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(g.ticker)}?interval=1d&range=2d`);
+        const j = await r.json().catch(() => ({}));
+        const meta = j?.chart?.result?.[0]?.meta;
+        const price = Number(meta?.regularMarketPrice || 0);
+        const prev = Number(meta?.chartPreviousClose || meta?.previousClose || price || 1);
+        return { ...g, price, change: price - prev, changePct: prev > 0 ? ((price - prev) / prev) * 100 : 0 };
+      }));
+      globalMarkets.rows = res.filter((x) => x.status === 'fulfilled' && x.value.price > 0).map((x) => x.value);
+    }
+    globalMarkets.at = Date.now();
+  } catch (e) {
+    globalMarkets.error = e.message;
+  } finally {
+    globalMarkets.loading = false;
+    if (activeTab === 'screeners') render();
+  }
+}
+
+function renderScreenersTab(allStocks, idxSnap, fno) {
+  let list = [...allStocks];
+  if (screenerTab === 'GAINERS') {
+    list = list.filter((s) => (s.changePct || 0) > 0).sort((a, b) => (b.changePct || 0) - (a.changePct || 0));
+  } else if (screenerTab === 'LOSERS') {
+    list = list.filter((s) => (s.changePct || 0) < 0).sort((a, b) => (a.changePct || 0) - (b.changePct || 0));
+  } else if (screenerTab === 'OPEN_LOW') {
+    list = list.filter((s) => {
+      const o = Number(s.ohlc?.open || 0), l = Number(s.ohlc?.low || 0);
+      return o > 0 && l > 0 && Math.abs(o - l) / l <= 0.0025;
+    }).sort((a, b) => (b.changePct || 0) - (a.changePct || 0));
+  } else if (screenerTab === 'OPEN_HIGH') {
+    list = list.filter((s) => {
+      const o = Number(s.ohlc?.open || 0), h = Number(s.ohlc?.high || 0);
+      return o > 0 && h > 0 && Math.abs(o - h) / h <= 0.0025;
+    }).sort((a, b) => (a.changePct || 0) - (b.changePct || 0));
+  } else if (screenerTab === 'BREAKOUT') {
+    list = list.filter((s) => s.signal === 'BREAKOUT_HIGH' || s.signal === 'BREAKOUT_LOW');
+  } else if (screenerTab === 'PATTERNS') {
+    list = list.filter((s) => (s.patterns || []).length > 0);
+  }
+
+  const piv = computePivots(idxSnap?.ohlc);
+  const gRows = globalMarkets.rows.filter((r) => r.region === globalMarkets.region);
+  const riskAmt = (Number(calcState.capital) * Number(calcState.riskPct)) / 100;
+  const slDiff = Math.abs(Number(calcState.entry) - Number(calcState.sl));
+  const qty = slDiff > 0 ? Math.floor(riskAmt / slDiff) : 0;
+  const rewardPerShare = Math.abs(Number(calcState.target) - Number(calcState.entry));
+  const rr = slDiff > 0 ? (rewardPerShare / slDiff).toFixed(2) : '—';
+
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:8px;">
+        <strong>📊 Live Stock Screeners</strong>
+        <button class="btn primary" id="btnManualFullScan">⟳ Scan All &amp; Patterns</button>
+      </div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;">
+        <button class="idx-btn ${screenerTab === 'GAINERS' ? 'active' : ''}" data-scr="GAINERS">🔥 Top Gainers</button>
+        <button class="idx-btn ${screenerTab === 'LOSERS' ? 'active' : ''}" data-scr="LOSERS">📉 Top Losers</button>
+        <button class="idx-btn ${screenerTab === 'OPEN_LOW' ? 'active' : ''}" data-scr="OPEN_LOW">🟢 Open = Low</button>
+        <button class="idx-btn ${screenerTab === 'OPEN_HIGH' ? 'active' : ''}" data-scr="OPEN_HIGH">🔴 Open = High</button>
+        <button class="idx-btn ${screenerTab === 'BREAKOUT' ? 'active' : ''}" data-scr="BREAKOUT">⚡ Breakouts</button>
+        <button class="idx-btn ${screenerTab === 'PATTERNS' ? 'active' : ''}" data-scr="PATTERNS">🧩 Patterns</button>
+      </div>
+      <div style="overflow-x:auto;max-height:240px;">
+        <table>
+          <thead><tr><th>Stock</th><th>LTP</th><th>Chg %</th><th>Open / H / L</th><th>Signal &amp; Patterns</th></tr></thead>
+          <tbody>
+            ${list.slice(0, 20).map((s) => `
+              <tr data-stock-sym="${s.symbol}" style="cursor:pointer;">
+                <td><strong>${s.symbol}</strong><div class="sub">${s.indexGroup || ''}</div></td>
+                <td><strong>${formatNum(s.ltp)}</strong></td>
+                <td class="${s.changePct >= 0 ? 'pos' : 'neg'}"><strong>${s.changePct >= 0 ? '+' : ''}${(s.changePct || 0).toFixed(2)}%</strong></td>
+                <td class="sub">O ${formatNum(s.ohlc?.open)}<br/>H ${formatNum(s.ohlc?.high)} / L ${formatNum(s.ohlc?.low)}</td>
+                <td><span class="sig-badge sig-${s.signal}">${s.signalLabel || s.signal}</span>${(s.patterns || []).length ? `<div style="margin-top:3px;">${renderPatternChips(s.patterns)}</div>` : ''}</td>
+              </tr>
+            `).join('') || '<tr><td colspan="5" class="sub" style="text-align:center;padding:12px;">No matching stocks yet — click Scan.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px;">
+        <strong>🎯 Option Chain Analysis (${config.selectedIndexKey})</strong>
+        <span class="sub">${fno?.expiry ? `Exp ${fno.expiry}` : 'Waiting scan'}</span>
+      </div>
+      <div class="metrics-grid">
+        <div class="metric"><div class="label">PCR (PE/CE OI)</div><div class="val ${fno?.pcr >= 1 ? 'pos' : 'neg'}">${fno?.pcr ?? '—'}</div><div class="mini sub">${fno?.pcr >= 1.2 ? 'Bullish OI' : fno?.pcr && fno.pcr <= 0.7 ? 'Bearish OI' : 'Balanced'}</div></div>
+        <div class="metric"><div class="label">Max Pain</div><div class="val">${fno?.maxPain ? formatNum(fno.maxPain) : '—'}</div><div class="mini sub">ATM ${fno?.atmStrike ? formatNum(fno.atmStrike) : '—'}</div></div>
+        <div class="metric"><div class="label">Max CE OI (Res)</div><div class="val neg">${fno?.maxCeOiStrike ? formatNum(fno.maxCeOiStrike) : '—'}</div><div class="mini sub">Call Resistance</div></div>
+        <div class="metric"><div class="label">Max PE OI (Sup)</div><div class="val pos">${fno?.maxPeOiStrike ? formatNum(fno.maxPeOiStrike) : '—'}</div><div class="mini sub">Put Support</div></div>
+      </div>
+      ${fno?.strikes?.length ? `
+        <div style="overflow-x:auto;margin-top:8px;">
+          <table>
+            <thead><tr><th>CE OI</th><th>CE LTP</th><th>Strike</th><th>PE LTP</th><th>PE OI</th></tr></thead>
+            <tbody>
+              ${fno.strikes.map((r) => `
+                <tr style="${r.strike === fno.atmStrike ? 'background:rgba(56,189,248,0.12);font-weight:700;' : ''}">
+                  <td class="sub">${Number(r.ceOi || 0).toLocaleString('en-IN')}</td>
+                  <td class="pos">₹${formatNum(r.ceLtp)}</td>
+                  <td><strong>${formatNum(r.strike)}</strong></td>
+                  <td class="neg">₹${formatNum(r.peLtp)}</td>
+                  <td class="sub">${Number(r.peOi || 0).toLocaleString('en-IN')}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      ` : ''}
+    </div>
+
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px;">
+        <strong>📐 Trading Levels — ${config.selectedIndexKey} Pivots</strong>
+        <span class="sub">Standard Floor Pivots</span>
+      </div>
+      ${piv ? `
+        <div class="metrics-grid">
+          <div class="metric"><div class="label">Pivot (PP)</div><div class="val">${formatNum(piv.pp)}</div></div>
+          <div class="metric"><div class="label">R1 / S1</div><div class="val"><span class="pos">${formatNum(piv.r1)}</span> / <span class="neg">${formatNum(piv.s1)}</span></div></div>
+          <div class="metric"><div class="label">R2 / S2</div><div class="val"><span class="pos">${formatNum(piv.r2)}</span> / <span class="neg">${formatNum(piv.s2)}</span></div></div>
+          <div class="metric"><div class="label">R3 / S3</div><div class="val"><span class="pos">${formatNum(piv.r3)}</span> / <span class="neg">${formatNum(piv.s3)}</span></div></div>
+        </div>
+      ` : '<div class="sub">Scan index first to compute live Pivot Levels.</div>'}
+    </div>
+
+    <div class="card">
+      <div class="row-between" style="margin-bottom:6px;">
+        <strong>🌍 Global Markets (Live)</strong>
+        <div style="display:flex;gap:4px;">
+          ${['US', 'Europe', 'Asia'].map((rg) => `<button class="idx-btn ${globalMarkets.region === rg ? 'active' : ''}" data-greg="${rg}">${rg}</button>`).join('')}
+          <button class="btn" id="btnRefreshGlobal">⟳</button>
+        </div>
+      </div>
+      ${globalMarkets.loading ? '<div class="sub">Loading live global indices…</div>' : ''}
+      ${globalMarkets.error ? `<div class="sub neg">⚠️ ${globalMarkets.error}</div>` : ''}
+      ${gRows.length ? gRows.map((g) => `
+        <div class="row-between" style="padding:5px 0;border-bottom:1px solid var(--border);">
+          <strong>${g.name}</strong>
+          <span><b>${formatNum(g.price)}</b> <span class="${g.changePct >= 0 ? 'pos' : 'neg'}">${g.change >= 0 ? '+' : ''}${g.change.toFixed(2)} (${g.changePct >= 0 ? '+' : ''}${g.changePct.toFixed(2)}%)</span></span>
+        </div>
+      `).join('') : '<div class="sub">Click ⟳ to load live US / Europe / Asia indices.</div>'}
+    </div>
+
+    <div class="card">
+      <strong style="display:block;margin-bottom:6px;">🧮 Position Size &amp; Risk-Reward Calculator</strong>
+      <div class="form-grid">
+        <div class="field"><label>Capital (₹)</label><input id="calcCap" type="number" value="${calcState.capital}" /></div>
+        <div class="field"><label>Risk (%)</label><input id="calcRisk" type="number" step="0.1" value="${calcState.riskPct}" /></div>
+        <div class="field"><label>Entry (₹)</label><input id="calcEntry" type="number" step="0.05" value="${calcState.entry}" /></div>
+        <div class="field"><label>Stop Loss (₹)</label><input id="calcSl" type="number" step="0.05" value="${calcState.sl}" /></div>
+        <div class="field full"><label>Target (₹)</label><input id="calcTarget" type="number" step="0.05" value="${calcState.target}" /></div>
+      </div>
+      <div class="metrics-grid" style="margin-top:8px;">
+        <div class="metric"><div class="label">Qty</div><div class="val">${qty}</div></div>
+        <div class="metric"><div class="label">Max Risk</div><div class="val neg">₹${formatNum(riskAmt)}</div></div>
+        <div class="metric"><div class="label">Est. Reward</div><div class="val pos">₹${formatNum(qty * rewardPerShare)}</div></div>
+        <div class="metric"><div class="label">Risk : Reward</div><div class="val">1 : ${rr}</div></div>
+      </div>
+    </div>
+  `;
 }
 
 function getTokenStatus() {
@@ -398,8 +606,9 @@ function render() {
     <div class="tabs">
       <button class="tab ${activeTab === 'radar' ? 'active' : ''}" data-tab="radar">📡 Live Radar</button>
       <button class="tab ${activeTab === 'signals' ? 'active' : ''}" data-tab="signals">🔔 Signals (${alerts.length})</button>
-      <button class="tab ${activeTab === 'settings' ? 'active' : ''}" data-tab="settings">⚙️ API &amp; Cloud</button>
+      <button class="tab ${activeTab === 'screeners' ? 'active' : ''}" data-tab="screeners">📊 Screeners</button>
       <button class="tab ${activeTab === 'crypto' ? 'active' : ''}" data-tab="crypto">🪙 Crypto</button>
+      <button class="tab ${activeTab === 'settings' ? 'active' : ''}" data-tab="settings">⚙️ API &amp; Cloud</button>
     </div>
 
     <div class="content">
@@ -477,9 +686,9 @@ function render() {
               <div class="mini ${fno.pe && fno.pe.changePct >= 0 ? 'pos' : 'neg'}">${fno.pe ? `Prem ₹${formatNum(fno.pe.ltp)} (${fno.pe.changePct >= 0 ? '+' : ''}${fno.pe.changePct.toFixed(1)}%)` : '—'}</div>
             </div>
             <div class="metric">
-              <div class="label">ATM Strike</div>
-              <div class="val">${fno.atmStrike ? formatNum(fno.atmStrike) : '—'}</div>
-              <div class="mini sub">Spot ${idxSnap ? formatNum(idxSnap.ltp) : '—'}</div>
+              <div class="label">ATM Strike · PCR</div>
+              <div class="val">${fno.atmStrike ? formatNum(fno.atmStrike) : '—'}${fno.pcr != null ? ` · <span class="${fno.pcr >= 1 ? 'pos' : 'neg'}">${fno.pcr}</span>` : ''}</div>
+              <div class="mini sub">${fno.maxPain ? `MaxPain ${formatNum(fno.maxPain)}` : `Spot ${idxSnap ? formatNum(idxSnap.ltp) : '—'}`}</div>
             </div>
             <div class="metric">
               <div class="label">Option Signal</div>
@@ -562,6 +771,8 @@ function render() {
       ` : ''}
 
       ${activeTab === 'crypto' ? renderCryptoSection() : ''}
+
+      ${activeTab === 'screeners' ? renderScreenersTab(allStocks, idxSnap, fno) : ''}
 
       ${activeTab === 'signals' ? `
         <div class="card">
@@ -793,7 +1004,37 @@ function readSettingsFromDom() {
 
 function bindEvents() {
   document.querySelectorAll('.tab').forEach((btn) => {
-    btn.onclick = () => { activeTab = btn.dataset.tab; render(); };
+    btn.onclick = () => {
+      activeTab = btn.dataset.tab;
+      if (activeTab === 'screeners') loadGlobalMarkets(false);
+      render();
+    };
+  });
+
+  document.querySelectorAll('[data-scr]').forEach((btn) => {
+    btn.onclick = () => { screenerTab = btn.dataset.scr; render(); };
+  });
+  document.querySelectorAll('[data-greg]').forEach((btn) => {
+    btn.onclick = () => { globalMarkets.region = btn.dataset.greg; render(); };
+  });
+  const btnRefreshGlobal = document.getElementById('btnRefreshGlobal');
+  if (btnRefreshGlobal) btnRefreshGlobal.onclick = () => loadGlobalMarkets(true);
+  const btnManualFullScan = document.getElementById('btnManualFullScan');
+  if (btnManualFullScan) btnManualFullScan.onclick = () => triggerScan(true, true);
+  ['calcCap', 'calcRisk', 'calcEntry', 'calcSl', 'calcTarget'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.onchange = () => {
+        calcState = {
+          capital: Number(document.getElementById('calcCap')?.value || 100000),
+          riskPct: Number(document.getElementById('calcRisk')?.value || 1),
+          entry: Number(document.getElementById('calcEntry')?.value || 100),
+          sl: Number(document.getElementById('calcSl')?.value || 95),
+          target: Number(document.getElementById('calcTarget')?.value || 112)
+        };
+        render();
+      };
+    }
   });
 
   document.querySelectorAll('[data-idx]').forEach((btn) => {
