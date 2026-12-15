@@ -66,6 +66,7 @@ function renderIndexBar() {
       localStorage.setItem('radarIdx', selectedIndex);
       renderIndexBar();
       if (lastState) render(lastState);
+      triggerCloudManualScan(true).catch(() => {});
     };
   });
 }
@@ -518,9 +519,9 @@ function render(state) {
   if (!state) return;
   lastState = state;
   const snaps = state.snapshots || {};
-  const idxSym = snaps[selectedIndex] ? selectedIndex : (INDEX_ORDER.find((s) => snaps[s]) || selectedIndex);
-  const idx = snaps[idxSym];
-  const fno = state.fno;
+  const idxSym = selectedIndex;
+  const idx = snaps[idxSym] || null;
+  const fno = state.fnoByIndex?.[idxSym] || (state.fno?.indexKey === idxSym || !state.fno?.indexKey ? state.fno : null);
 
   $('idxTitle').textContent = idxSym;
   if (idx) {

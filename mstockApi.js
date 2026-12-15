@@ -2,13 +2,13 @@ import { getIstTimeInfo } from './dhanApi.js';
 
 const MSTOCK_BASE = 'https://api.mstock.trade/openapi';
 
-// Map Dhan index securityIds to NSE/BSE exchange tokens & Type A symbols
+// Map Dhan index securityIds to NSE/BSE exchange tokens & Type A symbols (no-space + aliases)
 const INDEX_MAP = {
-  13: { exch: 'NSE', token: '26000', typeASymbol: 'NIFTY 50' },
-  25: { exch: 'NSE', token: '26009', typeASymbol: 'NIFTY BANK' },
-  27: { exch: 'NSE', token: '26037', typeASymbol: 'NIFTY FIN SERVICE' },
-  442: { exch: 'NSE', token: '26074', typeASymbol: 'NIFTY MID SELECT' },
-  51: { exch: 'BSE', token: '1', typeASymbol: 'SENSEX' }
+  13: { exch: 'NSE', token: '26000', typeASymbol: 'NIFTY50', aliases: ['NSE:NIFTY50', 'NSE:NIFTY 50'] },
+  25: { exch: 'NSE', token: '26009', typeASymbol: 'NIFTYBANK', aliases: ['NSE:NIFTYBANK', 'NSE:NIFTY BANK', 'NSE:BANKNIFTY'] },
+  27: { exch: 'NSE', token: '26037', typeASymbol: 'NIFTYFINSERVICE', aliases: ['NSE:NIFTYFINSERVICE', 'NSE:NIFTY FIN SERVICE', 'NSE:FINNIFTY'] },
+  442: { exch: 'NSE', token: '26074', typeASymbol: 'NIFTYMIDSELECT', aliases: ['NSE:NIFTYMIDSELECT', 'NSE:NIFTY MID SELECT', 'NSE:MIDCPNIFTY'] },
+  51: { exch: 'BSE', token: '1', typeASymbol: 'SENSEX', aliases: ['BSE:SENSEX'] }
 };
 
 function buildMstockHeaders({ apiType, apiKey, accessToken }) {
@@ -99,16 +99,18 @@ export async function fetchMstockOhlc({
     for (const id of idxIds) {
       const m = INDEX_MAP[Number(id)];
       if (!m) continue;
-      const qKey = `${m.exch}:${m.typeASymbol}`;
-      queryPairs.push(qKey);
-      keyToTarget.set(qKey, { seg: 'IDX_I', id: String(id) });
+      for (const alias of (m.aliases || [`${m.exch}:${m.typeASymbol}`])) {
+        queryPairs.push(alias);
+        keyToTarget.set(alias, { seg: 'IDX_I', id: String(id) });
+      }
     }
 
     const stockById = new Map(stocks.map((s) => [String(s.securityId), s]));
-    const tokenToTarget = new Map();
+    const idxTokenToTarget = new Map();
+    const eqTokenToTarget = new Map();
     for (const id of idxIds) {
       const m = INDEX_MAP[Number(id)];
-      if (m) tokenToTarget.set(String(m.token), { seg: 'IDX_I', id: String(id) });
+      if (m) idxTokenToTarget.set(String(m.token), { seg: 'IDX_I', id: String(id) });
     }
     for (const id of eqIds) {
       const st = stockById.get(String(id));
@@ -117,7 +119,7 @@ export async function fetchMstockOhlc({
       queryPairs.push(qKey);
       keyToTarget.set(qKey, { seg: 'NSE_EQ', id: String(id) });
       keyToTarget.set(`NSE:${st.symbol}`, { seg: 'NSE_EQ', id: String(id) });
-      tokenToTarget.set(String(id), { seg: 'NSE_EQ', id: String(id) });
+      eqTokenToTarget.set(String(id), { seg: 'NSE_EQ', id: String(id) });
     }
 
     if (queryPairs.length === 0) return out;
@@ -125,7 +127,8 @@ export async function fetchMstockOhlc({
     const qs = queryPairs.map((p) => `i=${encodeURIComponent(p)}`).join('&');
     const res = await fetch(`${MSTOCK_BASE}/typea/instruments/quote/ohlc?${qs}`, {
       method: 'GET',
-      headers
+      headers,
+      signal: AbortSignal.timeout(8000)
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok || json.status === 'error' || json.status === false) {
@@ -133,10 +136,11 @@ export async function fetchMstockOhlc({
     }
     const data = json.data || {};
     for (const [k, raw] of Object.entries(data)) {
+      const tokStr = raw?.instrument_token != null ? String(raw.instrument_token) : null;
       const target =
         keyToTarget.get(k) ||
         keyToTarget.get(k.replace(/-EQ$/, '')) ||
-        (raw?.instrument_token != null ? tokenToTarget.get(String(raw.instrument_token)) : null);
+        (tokStr ? (idxTokenToTarget.get(tokStr) || eqTokenToTarget.get(tokStr)) : null);
       const norm = normalizeOhlcItem(raw);
       if (target && norm) out[target.seg][target.id] = norm;
     }

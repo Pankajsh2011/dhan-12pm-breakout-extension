@@ -330,6 +330,7 @@ async function runCloudScan(forcePatterns = false) {
               now
             });
             state.fno = {
+              indexKey: config.selectedIndexKey,
               expiry: res.expiry,
               atmStrike: ev.atmStrike,
               ce: ev.ce,
@@ -343,6 +344,8 @@ async function runCloudScan(forcePatterns = false) {
               strikes: ev.strikes,
               updatedAt: now
             };
+            state.fnoByIndex = state.fnoByIndex || {};
+            state.fnoByIndex[config.selectedIndexKey] = state.fno;
             for (const signal of ev.signals) {
               const pKey = `${config.selectedIndexKey}-${signal.code}`;
               const lastAt = state.detectorStates[pKey]?.lastAlertAt || 0;
