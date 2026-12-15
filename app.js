@@ -10,7 +10,6 @@ let stockFilter = 'ALL'; // 'ALL' | 'SIGNALS' | 'PATTERNS' | 'ALIGNED'
 let screenerTab = 'GAINERS'; // 'GAINERS' | 'LOSERS' | 'OPEN_LOW' | 'OPEN_HIGH' | 'BREAKOUT' | 'PATTERNS'
 let globalMarkets = { loading: false, at: 0, region: 'US', rows: [], error: '' };
 let calcState = { capital: 100000, riskPct: 1, entry: 100, sl: 95, target: 112 };
-let stockFilter = 'ALL'; // 'ALL' | 'SIGNALS' | 'PATTERNS' | 'ALIGNED'
 let searchQuery = '';
 let config = { ...DEFAULT_CONFIG };
 let radarState = null;
@@ -559,6 +558,7 @@ function render() {
   const idxRange = radarState?.ranges12Pm?.[config.selectedIndexKey] || null;
   const fno = radarState?.fno || null;
   const commoditySnaps = Object.values(snapshots).filter((x) => x.type === 'COMMODITY');
+  const allStocks = Object.values(snapshots).filter((s) => s.type === 'STOCK');
   const alerts = radarState?.alerts || [];
   const isDashboard = document.body.classList.contains('dashboard-mode');
 
