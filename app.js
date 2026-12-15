@@ -574,6 +574,11 @@ function render() {
       if (stockFilter === 'ALIGNED') {
         return s.indexAlignedSignal;
       }
+      if (stockFilter === 'ENGULF_12PM') {
+        const hasEngulf = Array.isArray(s.patterns) && s.patterns.some((p) => /ENGULF|BREAKER/i.test(p.code || p.label || ''));
+        const has12Pm = ['BREAKOUT_HIGH', 'BREAKOUT_LOW', 'REVERSE_FROM_HIGH', 'REVERSE_FROM_LOW', 'TOUCH_HIGH', 'TOUCH_LOW'].includes(s.signal);
+        return hasEngulf || has12Pm;
+      }
       return true;
     })
     .filter((s) => !searchQuery || s.symbol.toLowerCase().includes(searchQuery.toLowerCase()))
@@ -628,9 +633,10 @@ function render() {
                 <button class="idx-btn ${config.selectedIndexKey === i.key ? 'active' : ''}" data-idx="${i.key}">${i.name}</button>
               `).join('')}
             </div>
-            <div style="display:flex;gap:5px;">
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
               <button class="btn amber" id="btnSync12Pm" title="Fetch exact 09:15–12:00 PM candles">🕒 Sync 12PM</button>
               <button class="btn primary" id="btnScanPatterns" title="Detect Chart, Engulfing, FVG, OB & Volume Patterns">📊 Patterns</button>
+              <button class="btn" id="btnScanEngulf12Pm" style="background:#7c3aed;color:#fff;border-color:#7c3aed;" title="Scan Perfect Engulfing + 12PM Breakout/Reversal">🔥 Engulfing / 12PM</button>
             </div>
           </div>
 
@@ -726,6 +732,7 @@ function render() {
               <button class="idx-btn ${stockFilter === 'SIGNALS' ? 'active' : ''}" data-filter="SIGNALS">12PM Sig</button>
               <button class="idx-btn ${stockFilter === 'PATTERNS' ? 'active' : ''}" data-filter="PATTERNS">Patterns</button>
               <button class="idx-btn ${stockFilter === 'ALIGNED' ? 'active' : ''}" data-filter="ALIGNED">Aligned</button>
+              <button class="idx-btn ${stockFilter === 'ENGULF_12PM' ? 'active' : ''}" data-filter="ENGULF_12PM">🔥 Engulfing/12PM</button>
             </div>
           </div>
 
@@ -1067,6 +1074,14 @@ function bindEvents() {
 
   const btnScanPats = document.getElementById('btnScanPatterns');
   if (btnScanPats) btnScanPats.onclick = () => triggerScan(false, true);
+
+  const btnEngulf12 = document.getElementById('btnScanEngulf12Pm');
+  if (btnEngulf12) {
+    btnEngulf12.onclick = async () => {
+      stockFilter = 'ENGULF_12PM';
+      await triggerScan(true, true);
+    };
+  }
 
   const btnOpenTab = document.getElementById('btnOpenTab');
   if (btnOpenTab) btnOpenTab.onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') });

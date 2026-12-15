@@ -390,6 +390,12 @@ function renderStockAction(allStocks, fno) {
     list = list.filter((s) => s.signal === 'BREAKOUT_HIGH' || s.signal === 'BREAKOUT_LOW');
   } else if (screenerTab === 'PATTERNS') {
     list = list.filter((s) => (s.patterns || []).length > 0);
+  } else if (screenerTab === 'ENGULF_12PM') {
+    const isEngulf = (s) => (s.patterns || []).some((p) => /ENGULF|BREAKER/i.test(p.code || p.label || ''));
+    const is12Pm = (s) => ['BREAKOUT_HIGH', 'BREAKOUT_LOW', 'REVERSE_FROM_HIGH', 'REVERSE_FROM_LOW', 'TOUCH_HIGH', 'TOUCH_LOW'].includes(s.signal);
+    list = list
+      .filter((s) => isEngulf(s) || is12Pm(s))
+      .sort((a, b) => ((isEngulf(b) && is12Pm(b) ? 2 : 0) + (isEngulf(b) ? 1 : 0)) - ((isEngulf(a) && is12Pm(a) ? 2 : 0) + (isEngulf(a) ? 1 : 0)));
   }
 
   $('stockCount').textContent = String(list.length);
@@ -638,6 +644,15 @@ $('btnRefreshCrypto').onclick = () => loadCrypto();
 $('btnRefreshGlobal').onclick = () => loadGlobalMarkets();
 $('btnRefresh').onclick = () => triggerCloudManualScan(false).catch((e) => { $('statusLine').textContent = '⚠️ ' + e.message; });
 $('btnManualPatterns').onclick = () => triggerCloudManualScan(true).catch((e) => { $('statusLine').textContent = '⚠️ ' + e.message; });
+$('btnScanEngulf12Pm').onclick = async () => {
+  switchTab('home');
+  actionSegment = 'ALL';
+  screenerTab = 'ENGULF_12PM';
+  document.querySelectorAll('[data-seg]').forEach((x) => x.classList.toggle('active', x.dataset.seg === 'ALL'));
+  document.querySelectorAll('[data-scr]').forEach((x) => x.classList.toggle('active', x.dataset.scr === 'ENGULF_12PM'));
+  try { await triggerCloudManualScan(true); }
+  catch (e) { $('statusLine').textContent = '⚠️ ' + e.message; }
+};
 
 $('btnSave').onclick = async () => {
   saveSettings();
