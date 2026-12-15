@@ -22,6 +22,7 @@ let activeTab = 'home';
 let selectedIndex = localStorage.getItem('radarIdx') || 'NIFTY';
 let actionSegment = 'ALL'; // 'ALL' | 'FNO' | 'CRYPTO'
 let screenerTab = 'GAINERS';
+let selectedPatternCode = 'ALL';
 let stockQuery = '';
 let globalRegion = 'US';
 let globalCache = { loading: false, rows: [], error: '' };
@@ -397,6 +398,36 @@ function renderStockAction(allStocks, fno) {
     list = list
       .filter((s) => isEngulf(s) || is12Pm(s))
       .sort((a, b) => ((isEngulf(b) && is12Pm(b) ? 2 : 0) + (isEngulf(b) ? 1 : 0)) - ((isEngulf(a) && is12Pm(a) ? 2 : 0) + (isEngulf(a) ? 1 : 0)));
+  }
+
+  // Render dynamic per-pattern filter pills from live detected patterns
+  const patCounts = new Map();
+  for (const st of allStocks) {
+    for (const p of (st.patterns || [])) {
+      const k = p.code || p.label;
+      if (!k) continue;
+      const cur = patCounts.get(k) || { code: k, label: p.label || k, count: 0 };
+      cur.count++;
+      patCounts.set(k, cur);
+    }
+  }
+  const patItems = [...patCounts.values()].sort((a, b) => b.count - a.count);
+  const pfBar = $('patternFilterBar');
+  if (pfBar) {
+    pfBar.innerHTML = patItems.length
+      ? `<button class="filter-pill ${selectedPatternCode === 'ALL' ? 'active' : ''}" data-pat-filter="ALL">All Patterns</button>` +
+        patItems.map((it) => `<button class="filter-pill ${selectedPatternCode === it.code ? 'active' : ''}" data-pat-filter="${it.code}">${it.label} (${it.count})</button>`).join('')
+      : '';
+    pfBar.querySelectorAll('[data-pat-filter]').forEach((b) => {
+      b.onclick = () => {
+        selectedPatternCode = b.dataset.patFilter;
+        renderStockAction(allStocks, fno);
+      };
+    });
+  }
+
+  if (selectedPatternCode !== 'ALL') {
+    list = list.filter((s) => (s.patterns || []).some((p) => (p.code || p.label) === selectedPatternCode));
   }
 
   $('stockCount').textContent = String(list.length);

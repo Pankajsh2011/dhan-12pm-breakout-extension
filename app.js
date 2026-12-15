@@ -6,7 +6,8 @@ import { fetchCryptoTickers, analyzeCoin } from './crypto.js';
 const root = document.getElementById('app');
 
 let activeTab = 'radar'; // 'radar' | 'signals' | 'screeners' | 'settings' | 'crypto'
-let stockFilter = 'ALL'; // 'ALL' | 'SIGNALS' | 'PATTERNS' | 'ALIGNED'
+let stockFilter = 'ALL'; // 'ALL' | 'SIGNALS' | 'PATTERNS' | 'ALIGNED' | 'ENGULF_12PM'
+let selectedPatternCode = 'ALL'; // 'ALL' or exact pattern code/label
 let screenerTab = 'GAINERS'; // 'GAINERS' | 'LOSERS' | 'OPEN_LOW' | 'OPEN_HIGH' | 'BREAKOUT' | 'PATTERNS'
 let globalMarkets = { loading: false, at: 0, region: 'US', rows: [], error: '' };
 let calcState = { capital: 100000, riskPct: 1, entry: 100, sl: 95, target: 112 };
@@ -581,6 +582,10 @@ function render() {
       }
       return true;
     })
+    .filter((s) => {
+      if (selectedPatternCode === 'ALL') return true;
+      return Array.isArray(s.patterns) && s.patterns.some((p) => (p.code || p.label) === selectedPatternCode);
+    })
     .filter((s) => !searchQuery || s.symbol.toLowerCase().includes(searchQuery.toLowerCase()))
     .sort((a, b) => {
       const score = (x) =>
@@ -735,6 +740,24 @@ function render() {
               <button class="idx-btn ${stockFilter === 'ENGULF_12PM' ? 'active' : ''}" data-filter="ENGULF_12PM">🔥 Engulfing/12PM</button>
             </div>
           </div>
+          ${(() => {
+            const patCounts = new Map();
+            for (const st of allStocks) {
+              for (const p of (st.patterns || [])) {
+                const k = p.code || p.label;
+                if (!k) continue;
+                const cur = patCounts.get(k) || { code: k, label: p.label || k, count: 0 };
+                cur.count++;
+                patCounts.set(k, cur);
+              }
+            }
+            const items = [...patCounts.values()].sort((a, b) => b.count - a.count);
+            if (!items.length) return '';
+            return `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid var(--border);">
+              <button class="idx-btn ${selectedPatternCode === 'ALL' ? 'active' : ''}" data-pat-filter="ALL">All Patterns</button>
+              ${items.map((it) => `<button class="idx-btn ${selectedPatternCode === it.code ? 'active' : ''}" data-pat-filter="${it.code}">${it.label} (${it.count})</button>`).join('')}
+            </div>`;
+          })()}
 
           <div style="overflow-x:auto;">
             <table>
@@ -1054,6 +1077,13 @@ function bindEvents() {
 
   document.querySelectorAll('[data-filter]').forEach((btn) => {
     btn.onclick = () => { stockFilter = btn.dataset.filter; render(); };
+  });
+
+  document.querySelectorAll('[data-pat-filter]').forEach((btn) => {
+    btn.onclick = async () => {
+      selectedPatternCode = btn.dataset.patFilter;
+      render();
+    };
   });
 
   const searchInp = document.getElementById('stockSearch');

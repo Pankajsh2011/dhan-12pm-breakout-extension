@@ -300,59 +300,62 @@ async function runMarketScan({ forceIntradayBackfill = false, scanPatterns = fal
       }
     }
 
-    // 3. Pattern scan on top 6 highest-momentum stocks in parallel (every 60s or on demand)
+    // 3. Pattern scan: all stocks on manual scanPatterns, top 8 on periodic 60s scan
     if (shouldScanPatterns) {
-      const topMomentum = [...stockRows]
-        .sort((a, b) => Math.abs(b.result.changePct || 0) - Math.abs(a.result.changePct || 0))
-        .slice(0, 6);
+      const sortedStocks = [...stockRows]
+        .sort((a, b) => Math.abs(b.result.changePct || 0) - Math.abs(a.result.changePct || 0));
+      const targets = scanPatterns ? sortedStocks : sortedStocks.slice(0, 8);
 
-      await Promise.allSettled(topMomentum.map(async ({ st, result, ltp }) => {
-        try {
-          const intra = await fetchIntradayCandlesUnified(config, {
-            securityId: st.securityId,
-            exchangeSegment: 'NSE_EQ',
-            instrument: 'EQUITY',
-            interval,
-            dateStr: ist.dateStr
-          });
-          if (ist.isAfter12Pm && intra.range12) {
-            state.ranges12Pm[st.symbol] = { ...intra.range12, lockedAt12Pm: true, source: 'INTRADAY_12PM' };
-            result.high12 = intra.range12.high12;
-            result.low12 = intra.range12.low12;
-          }
-          if (intra.candles?.length >= 12) {
-            const pats = detectAllPatterns(intra.candles);
-            state.patternsBySymbol[st.symbol] = pats;
-            result.patterns = pats;
-            for (const p of pats) {
-              const pKey = `${st.symbol}-PAT-${p.code}`;
-              const lastPatAt = state.detectorStates[pKey]?.lastAlertAt || 0;
-              if (now - lastPatAt >= (config.cooldownMinutes || 5) * 60 * 1000) {
-                state.detectorStates[pKey] = { lastAlertAt: now };
-                newAlerts.push({
-                  id: `${pKey}-${now}`,
-                  symbol: st.symbol,
-                  name: st.name,
-                  type: 'STOCK',
-                  indexGroup: st.indexGroup,
-                  signal: p.code,
-                  signalLabel: p.label,
-                  detail: p.detail,
-                  bias: p.bias,
-                  ltp,
-                  high12: result.high12,
-                  low12: result.low12,
-                  changePct: result.changePct,
-                  indexAlignedSignal:
-                    (indexBias === 'BULLISH' && p.bias === 'BULLISH') ||
-                    (indexBias === 'BEARISH' && p.bias === 'BEARISH'),
-                  timestamp: now
-                });
+      for (let i = 0; i < targets.length; i += 6) {
+        const batch = targets.slice(i, i + 6);
+        await Promise.allSettled(batch.map(async ({ st, result, ltp }) => {
+          try {
+            const intra = await fetchIntradayCandlesUnified(config, {
+              securityId: st.securityId,
+              exchangeSegment: 'NSE_EQ',
+              instrument: 'EQUITY',
+              interval,
+              dateStr: ist.dateStr
+            });
+            if (ist.isAfter12Pm && intra.range12) {
+              state.ranges12Pm[st.symbol] = { ...intra.range12, lockedAt12Pm: true, source: 'INTRADAY_12PM' };
+              result.high12 = intra.range12.high12;
+              result.low12 = intra.range12.low12;
+            }
+            if (intra.candles?.length >= 12) {
+              const pats = detectAllPatterns(intra.candles);
+              state.patternsBySymbol[st.symbol] = pats;
+              result.patterns = pats;
+              for (const p of pats) {
+                const pKey = `${st.symbol}-PAT-${p.code}`;
+                const lastPatAt = state.detectorStates[pKey]?.lastAlertAt || 0;
+                if (now - lastPatAt >= (config.cooldownMinutes || 5) * 60 * 1000) {
+                  state.detectorStates[pKey] = { lastAlertAt: now };
+                  newAlerts.push({
+                    id: `${pKey}-${now}`,
+                    symbol: st.symbol,
+                    name: st.name,
+                    type: 'STOCK',
+                    indexGroup: st.indexGroup,
+                    signal: p.code,
+                    signalLabel: p.label,
+                    detail: p.detail,
+                    bias: p.bias,
+                    ltp,
+                    high12: result.high12,
+                    low12: result.low12,
+                    changePct: result.changePct,
+                    indexAlignedSignal:
+                      (indexBias === 'BULLISH' && p.bias === 'BULLISH') ||
+                      (indexBias === 'BEARISH' && p.bias === 'BEARISH'),
+                    timestamp: now
+                  });
+                }
               }
             }
-          }
-        } catch (_) {}
-      }));
+          } catch (_) {}
+        }));
+      }
       state.lastPatternScanAt = now;
     }
 
