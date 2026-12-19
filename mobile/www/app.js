@@ -79,6 +79,17 @@ function getPaperLtp(sym, tr = null) {
   return null;
 }
 
+function calcMobMargin(tr) {
+  const val = Number(tr.entry || 0) * Number(tr.qty || 1);
+  if (tr.segment === 'STOCK_FUT') return val * 0.274; // ~27.4% NSE Stock Future SPAN+Exposure margin
+  if (tr.segment === 'INDEX_FUT') return val * 0.15;  // ~15% NSE Index Future margin
+  if (tr.segment === 'INDEX_OPT' && tr.side === 'SELL') {
+    const notional = Number(tr.strike || tr.entry || 0) * Number(tr.qty || 1);
+    return Math.max(val, notional * 0.18); // ~18% Option Writer margin
+  }
+  return val; // EQUITY & Option Buying = 100% premium/cash
+}
+
 function calcMobPnl(tr, ltp) {
   const px = Number(ltp || tr.exitPrice || tr.entry);
   const diff = tr.side === 'SELL' ? (Number(tr.entry) - px) : (px - Number(tr.entry));
@@ -127,7 +138,14 @@ function updateMobTicketUi() {
   const lots = Math.max(1, Number($('mpLots')?.value || 1));
   const totalQty = lots * lotSize;
   if ($('mpLotLbl')) $('mpLotLbl').textContent = seg === 'EQUITY' ? 'Qty (Shares)' : `Lots (1L=${lotSize})`;
-  if ($('mpLotInfo')) $('mpLotInfo').textContent = `Total Qty: ${totalQty} • Lot Size: ${lotSize}`;
+  const reqMargin = calcMobMargin({
+    segment: seg,
+    side: $('mpSide')?.value || 'BUY',
+    strike: Number($('mpStrike')?.value || 0),
+    qty: totalQty,
+    entry: Number($('mpEntry')?.value || 0)
+  });
+  if ($('mpLotInfo')) $('mpLotInfo').textContent = `Total Qty: ${totalQty} • Lot: ${lotSize} • Req Margin: ₹${fmtNum(reqMargin)}`;
 
   const fno = lastState?.fnoByIndex?.[baseSym] || lastState?.fno;
   const strikes = (fno?.strikes || []).map((r) => r.strike);
@@ -146,7 +164,7 @@ function renderPaperSection() {
   let unrealized = 0;
   let usedMargin = 0;
   for (const tr of open) {
-    usedMargin += Number(tr.entry || 0) * Number(tr.qty || 1);
+    usedMargin += calcMobMargin(tr);
     const ltp = getPaperLtp(tr.symbol, tr);
     if (ltp != null) unrealized += calcMobPnl(tr, ltp).pnl;
   }
@@ -1072,6 +1090,8 @@ $('mpSym')?.addEventListener('change', () => { $('mpEntry').value = ''; updateMo
 $('mpStrike')?.addEventListener('change', () => { $('mpEntry').value = ''; updateMobTicketUi(); });
 $('mpOptSide')?.addEventListener('change', () => { $('mpEntry').value = ''; updateMobTicketUi(); });
 $('mpLots')?.addEventListener('input', updateMobTicketUi);
+$('mpEntry')?.addEventListener('input', updateMobTicketUi);
+$('mpSide')?.addEventListener('change', updateMobTicketUi);
 
 $('btnMpReset')?.addEventListener('click', () => {
   paperTrades = [];

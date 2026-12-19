@@ -291,6 +291,17 @@ function getLivePaperLtp(symbol, tr = null) {
   return null;
 }
 
+function calcTradeMargin(tr) {
+  const val = Number(tr.entry || 0) * Number(tr.qty || 1);
+  if (tr.segment === 'STOCK_FUT') return val * 0.274; // ~27.4% NSE Stock Future SPAN+Exposure margin
+  if (tr.segment === 'INDEX_FUT') return val * 0.15;  // ~15% NSE Index Future margin
+  if (tr.segment === 'INDEX_OPT' && tr.side === 'SELL') {
+    const notional = Number(tr.strike || tr.entry || 0) * Number(tr.qty || 1);
+    return Math.max(val, notional * 0.18); // ~18% Option Writer margin
+  }
+  return val; // EQUITY & Option Buying = 100% premium/cash
+}
+
 function calcTradePnl(tr, ltp) {
   const px = Number(ltp || tr.exitPrice || tr.entry);
   const diff = tr.side === 'SELL' ? (Number(tr.entry) - px) : (px - Number(tr.entry));
@@ -337,7 +348,7 @@ function renderPaperTab() {
   let unrealized = 0;
   let usedMargin = 0;
   for (const tr of open) {
-    usedMargin += Number(tr.entry || 0) * Number(tr.qty || 1);
+    usedMargin += calcTradeMargin(tr);
     const ltp = getLivePaperLtp(tr.symbol, tr);
     if (ltp != null) unrealized += calcTradePnl(tr, ltp).pnl;
   }
@@ -451,6 +462,7 @@ function renderPaperTab() {
       </div>
       <div class="row-between" style="margin-top:8px;gap:6px;">
         <button class="btn" id="btnPaperFillLtp">⟳ Use Live LTP</button>
+        <span class="sub">Req. Margin: <b>₹${formatNum(calcTradeMargin({ segment: seg, side: paperDraft.side || 'BUY', strike: activeStrike, qty: totalQty, entry: Number(paperDraft.entry || draftLtp || 0) }))}</b></span>
         <button class="btn primary" id="btnPlacePaper">📝 Place ${fullDisplaySym} (${totalQty} Qty)</button>
       </div>
     </div>
