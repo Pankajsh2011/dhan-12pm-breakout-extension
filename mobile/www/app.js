@@ -39,9 +39,40 @@ function savePaperTrades() {
   localStorage.setItem('radarPaperTrades', JSON.stringify(paperTrades));
 }
 
-function getPaperLtp(sym) {
+const MOB_START_CAP = 1500000;
+const MOB_DEFAULT_LOTS = { NIFTY: 75, BANKNIFTY: 30, FINNIFTY: 65, MIDCPNIFTY: 120, SENSEX: 20 };
+
+function getMobLotSize(segment, baseSym) {
+  if (segment === 'EQUITY' || segment === 'CRYPTO') return 1;
+  const k = String(baseSym || '').toUpperCase();
+  const live = lastState?.lotSizes?.[k];
+  if (live && Number(live) > 0) return Number(live);
+  if (lastState?.fno?.indexKey === k && lastState?.fno?.lotSize > 0) return Number(lastState.fno.lotSize);
+  if (MOB_DEFAULT_LOTS[k]) return MOB_DEFAULT_LOTS[k];
+  return 1;
+}
+
+function getPaperLtp(sym, tr = null) {
   const s = String(sym || '').toUpperCase();
-  const snap = lastState?.snapshots?.[s] || Object.values(lastState?.snapshots || {}).find((x) => x.symbol === s);
+  if (tr?.segment === 'INDEX_OPT' || /\s+\d+\s+(CE|PE)$/.test(s)) {
+    const parts = s.split(/\s+/);
+    const base = tr?.baseSymbol || parts[0];
+    const strike = Number(tr?.strike || parts[1] || 0);
+    const optSide = tr?.optSide || parts[2] || 'CE';
+    const fno = lastState?.fnoByIndex?.[base] || (lastState?.fno?.indexKey === base || !lastState?.fno?.indexKey ? lastState?.fno : null);
+    if (fno) {
+      const row = (fno.strikes || []).find((r) => Number(r.strike) === strike);
+      if (row) {
+        const px = optSide === 'PE' ? Number(row.peLtp) : Number(row.ceLtp);
+        if (Number.isFinite(px) && px > 0) return px;
+      }
+      if (optSide === 'CE' && fno.ce && Number(fno.ce.strike) === strike && fno.ce.ltp > 0) return Number(fno.ce.ltp);
+      if (optSide === 'PE' && fno.pe && Number(fno.pe.strike) === strike && fno.pe.ltp > 0) return Number(fno.pe.ltp);
+    }
+    return null;
+  }
+  const baseKey = tr?.baseSymbol || s.replace(/\s+FUT$/, '');
+  const snap = lastState?.snapshots?.[baseKey] || Object.values(lastState?.snapshots || {}).find((x) => x.symbol === baseKey);
   if (snap && Number.isFinite(Number(snap.ltp)) && Number(snap.ltp) > 0) return Number(snap.ltp);
   const cr = (cryptoState.rows || []).find((c) => c.symbol === s || c.base === s);
   if (cr && Number.isFinite(Number(cr.price)) && Number(cr.price) > 0) return Number(cr.price);
@@ -85,6 +116,27 @@ function evaluateMobPaperTrades() {
   if (changed) savePaperTrades();
 }
 
+function updateMobTicketUi() {
+  const seg = $('mpSegment')?.value || 'EQUITY';
+  const isOpt = seg === 'INDEX_OPT';
+  $('mpStrikeWrap')?.classList.toggle('hidden', !isOpt);
+  $('mpOptSideWrap')?.classList.toggle('hidden', !isOpt);
+  const baseSym = ($('mpSym')?.value || (seg === 'INDEX_OPT' || seg === 'INDEX_FUT' ? 'NIFTY' : 'RELIANCE')).trim().toUpperCase();
+  if ($('mpSym') && !$('mpSym').value) $('mpSym').value = baseSym;
+  const lotSize = getMobLotSize(seg, baseSym);
+  const lots = Math.max(1, Number($('mpLots')?.value || 1));
+  const totalQty = lots * lotSize;
+  if ($('mpLotLbl')) $('mpLotLbl').textContent = seg === 'EQUITY' ? 'Qty (Shares)' : `Lots (1L=${lotSize})`;
+  if ($('mpLotInfo')) $('mpLotInfo').textContent = `Total Qty: ${totalQty} • Lot Size: ${lotSize}`;
+
+  const fno = lastState?.fnoByIndex?.[baseSym] || lastState?.fno;
+  const strikes = (fno?.strikes || []).map((r) => r.strike);
+  if ($('mpStrikeList')) $('mpStrikeList').innerHTML = strikes.map((st) => `<option value="${st}"></option>`).join('');
+  if (isOpt && $('mpStrike') && !$('mpStrike').value && (fno?.atmStrike || strikes[0])) {
+    $('mpStrike').value = fno?.atmStrike || strikes[0];
+  }
+}
+
 function renderPaperSection() {
   const open = paperTrades.filter((t) => t.status === 'OPEN');
   const closed = paperTrades.filter((t) => t.status === 'CLOSED');
@@ -92,8 +144,10 @@ function renderPaperSection() {
   $('mpOpenCount').textContent = String(open.length);
 
   let unrealized = 0;
+  let usedMargin = 0;
   for (const tr of open) {
-    const ltp = getPaperLtp(tr.symbol);
+    usedMargin += Number(tr.entry || 0) * Number(tr.qty || 1);
+    const ltp = getPaperLtp(tr.symbol, tr);
     if (ltp != null) unrealized += calcMobPnl(tr, ltp).pnl;
   }
   let realized = 0, wins = 0, gw = 0, gl = 0;
@@ -103,28 +157,31 @@ function renderPaperSection() {
     if (p > 0) { wins++; gw += p; } else if (p < 0) gl += Math.abs(p);
   }
   const net = realized + unrealized;
+  const availCap = MOB_START_CAP + realized - usedMargin;
+  const netWorth = MOB_START_CAP + net;
   const wr = closed.length ? ((wins / closed.length) * 100).toFixed(1) : '0.0';
   const pf = gl > 0 ? (gw / gl).toFixed(2) : (gw > 0 ? '∞' : '—');
 
   $('paperSummary').innerHTML = `
-    <div class="metric"><div class="label">Net P&amp;L</div><div class="val ${net >= 0 ? 'pos' : 'neg'}">${net >= 0 ? '+' : ''}₹${fmtNum(net)}</div></div>
-    <div class="metric"><div class="label">Live Unrealized</div><div class="val ${unrealized >= 0 ? 'pos' : 'neg'}">${unrealized >= 0 ? '+' : ''}₹${fmtNum(unrealized)}</div></div>
-    <div class="metric"><div class="label">Realized P&amp;L</div><div class="val ${realized >= 0 ? 'pos' : 'neg'}">${realized >= 0 ? '+' : ''}₹${fmtNum(realized)}</div></div>
+    <div class="metric"><div class="label">Available Cap</div><div class="val">₹${fmtNum(availCap)}</div></div>
+    <div class="metric"><div class="label">Net Worth (₹15L)</div><div class="val ${net >= 0 ? 'pos' : 'neg'}">₹${fmtNum(netWorth)}</div></div>
+    <div class="metric"><div class="label">Unrealized · Realized</div><div class="val"><span class="${unrealized >= 0 ? 'pos' : 'neg'}">${unrealized >= 0 ? '+' : ''}₹${fmtNum(unrealized)}</span> · <span class="${realized >= 0 ? 'pos' : 'neg'}">${realized >= 0 ? '+' : ''}₹${fmtNum(realized)}</span></div></div>
     <div class="metric"><div class="label">Win Rate · PF</div><div class="val">${wr}% · ${pf}</div></div>
   `;
 
   const syms = [...new Set([...INDEX_ORDER, ...Object.values(lastState?.snapshots || {}).filter((s) => s.type === 'STOCK').map((s) => s.symbol)])];
   if ($('mpSymList')) $('mpSymList').innerHTML = syms.map((s) => `<option value="${s}"></option>`).join('');
+  updateMobTicketUi();
 
   $('mpOpenBody').innerHTML = open.length ? open.map((tr) => {
-    const ltp = getPaperLtp(tr.symbol);
+    const ltp = getPaperLtp(tr.symbol, tr);
     const { pnl, pct } = ltp != null ? calcMobPnl(tr, ltp) : { pnl: 0, pct: 0 };
     return `
       <div style="border-bottom:1px solid var(--line);padding:8px 0;">
         <div class="row-between">
           <div>
-            <b>${tr.symbol}</b> <span class="sig-badge ${tr.side === 'BUY' ? 'sig-BREAKOUT_HIGH' : 'sig-BREAKOUT_LOW'}">${tr.side} × ${tr.qty}</span>
-            <div class="sub">Entry ₹${fmtNum(tr.entry)} · Live <b>${ltp != null ? '₹' + fmtNum(ltp) : '—'}</b></div>
+            <b>${tr.symbol}</b> <span class="sig-badge ${tr.side === 'BUY' ? 'sig-BREAKOUT_HIGH' : 'sig-BREAKOUT_LOW'}">${tr.side} × ${tr.qty}${tr.lotSize > 1 ? ` (${tr.lots}L)` : ''}</span>
+            <div class="sub">${tr.segment || 'EQUITY'} · Entry ₹${fmtNum(tr.entry)} · Live <b>${ltp != null ? '₹' + fmtNum(ltp) : '—'}</b></div>
           </div>
           <div style="text-align:right;">
             <div class="${pnl >= 0 ? 'pos' : 'neg'}" style="font-weight:800;">${pnl >= 0 ? '+' : ''}₹${fmtNum(pnl)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)</div>
@@ -154,7 +211,7 @@ function renderPaperSection() {
     b.onclick = () => {
       const tr = paperTrades.find((t) => t.id === b.dataset.mpExit);
       if (!tr) return;
-      const ltp = getPaperLtp(tr.symbol) ?? tr.entry;
+      const ltp = getPaperLtp(tr.symbol, tr) ?? tr.entry;
       tr.status = 'CLOSED';
       tr.exitPrice = ltp;
       tr.exitReason = 'Manual Exit';
@@ -507,7 +564,9 @@ function renderDetailModal() {
   const mobPaperBtn = $('btnMobPaper');
   if (mobPaperBtn) {
     mobPaperBtn.onclick = () => {
+      $('mpSegment').value = sn?.type === 'INDEX' ? 'INDEX_FUT' : 'EQUITY';
       $('mpSym').value = sym;
+      $('mpLots').value = sn?.type === 'INDEX' ? 1 : 10;
       $('mpSide').value = (activePat?.bias === 'BEARISH' || sn?.bias === 'BEARISH') ? 'SELL' : 'BUY';
       $('mpEntry').value = activePat?.plan?.entry || ltp || '';
       $('mpSl').value = activePat?.plan?.sl || '';
@@ -1001,24 +1060,62 @@ if (btnPushToken) {
   };
 }
 
+$('mpSegment')?.addEventListener('change', () => {
+  const seg = $('mpSegment').value;
+  if ((seg === 'INDEX_OPT' || seg === 'INDEX_FUT') && !INDEX_ORDER.includes($('mpSym').value.trim().toUpperCase())) {
+    $('mpSym').value = selectedIndex;
+  }
+  $('mpEntry').value = '';
+  updateMobTicketUi();
+});
+$('mpSym')?.addEventListener('change', () => { $('mpEntry').value = ''; updateMobTicketUi(); });
+$('mpStrike')?.addEventListener('change', () => { $('mpEntry').value = ''; updateMobTicketUi(); });
+$('mpOptSide')?.addEventListener('change', () => { $('mpEntry').value = ''; updateMobTicketUi(); });
+$('mpLots')?.addEventListener('input', updateMobTicketUi);
+
+$('btnMpReset')?.addEventListener('click', () => {
+  paperTrades = [];
+  savePaperTrades();
+  renderPaperSection();
+});
+
 $('btnMpFillLtp')?.addEventListener('click', () => {
-  const sym = ($('mpSym').value || '').trim().toUpperCase();
-  const ltp = getPaperLtp(sym);
+  const seg = $('mpSegment').value || 'EQUITY';
+  const baseSym = ($('mpSym').value || '').trim().toUpperCase();
+  const strike = Number($('mpStrike')?.value || 0);
+  const optSide = $('mpOptSide')?.value || 'CE';
+  const disp = seg === 'INDEX_OPT' ? `${baseSym} ${strike} ${optSide}` : baseSym;
+  const ltp = getPaperLtp(disp, { segment: seg, baseSymbol: baseSym, strike, optSide });
   if (ltp != null) $('mpEntry').value = ltp;
 });
 
 $('btnMpPlace')?.addEventListener('click', () => {
-  const symbol = ($('mpSym').value || '').trim().toUpperCase();
+  const segment = $('mpSegment').value || 'EQUITY';
+  const baseSymbol = ($('mpSym').value || '').trim().toUpperCase();
+  const strike = Number($('mpStrike')?.value || 0);
+  const optSide = $('mpOptSide')?.value || 'CE';
   const side = $('mpSide').value || 'BUY';
-  const qty = Math.max(1, Number($('mpQty').value || 1));
-  const entry = Number($('mpEntry').value || getPaperLtp(symbol) || 0);
+  const lots = Math.max(1, Number($('mpLots').value || 1));
+  const lotSize = getMobLotSize(segment, baseSymbol);
+  const qty = lots * lotSize;
+  const symbol = segment === 'INDEX_OPT'
+    ? `${baseSymbol} ${strike} ${optSide}`
+    : (segment === 'INDEX_FUT' || segment === 'STOCK_FUT' ? `${baseSymbol} FUT` : baseSymbol);
+  const meta = { segment, baseSymbol, strike, optSide };
+  const entry = Number($('mpEntry').value || getPaperLtp(symbol, meta) || 0);
   const sl = Number($('mpSl').value || 0);
   const target = Number($('mpTarget').value || 0);
-  if (!symbol || !Number.isFinite(entry) || entry <= 0) return;
+  if (!baseSymbol || !Number.isFinite(entry) || entry <= 0) return;
   paperTrades.unshift({
     id: `${symbol}-${Date.now()}`,
+    segment,
     symbol,
+    baseSymbol,
+    strike: segment === 'INDEX_OPT' ? strike : null,
+    optSide: segment === 'INDEX_OPT' ? optSide : null,
     side,
+    lots,
+    lotSize,
     qty,
     entry,
     sl: sl > 0 ? sl : null,

@@ -435,7 +435,11 @@ export async function generateMstockTypeAToken({ apiKey, username, password, tot
 }
 
 const OPTION_UNDERLYINGS = new Set(['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX']);
-let cachedOptionMaster = { dateStr: '', byUnderlying: null };
+let cachedOptionMaster = { dateStr: '', byUnderlying: null, lotSizes: {} };
+
+export function getCachedMstockLotSizes() {
+  return cachedOptionMaster.lotSizes || {};
+}
 
 function parseCsvLine(line) {
   const out = [];
@@ -485,24 +489,30 @@ async function getMstockOptionContracts({ apiType, apiKey, accessToken, todayStr
   const idxStrike = header.indexOf('strike');
   const idxType = header.indexOf('instrument_type');
   const idxExch = header.indexOf('exchange');
+  const idxLot = header.indexOf('lot_size');
 
   const byUnderlying = { NIFTY: [], BANKNIFTY: [], FINNIFTY: [], MIDCPNIFTY: [], SENSEX: [] };
+  const lotSizes = {};
 
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
     if (!line || (!line.includes('NFO') && !line.includes('BFO'))) continue;
-    if (!line.includes(',CE,') && !line.includes(',PE,') && !line.endsWith(',CE') && !line.endsWith(',PE')) {
-      if (!line.includes('CE') && !line.includes('PE')) continue;
-    }
+    const isOpt = line.includes('CE') || line.includes('PE');
+    const isFut = line.includes('FUT');
+    if (!isOpt && !isFut) continue;
     const cols = line.includes('"') ? parseCsvLine(line) : line.split(',').map((s) => s.trim());
     const optType = (cols[idxType] || '').toUpperCase();
-    if (optType !== 'CE' && optType !== 'PE') continue;
-
-    const name = (cols[idxName] || '').toUpperCase();
-    if (!OPTION_UNDERLYINGS.has(name)) continue;
-
     const exch = (cols[idxExch] || '').toUpperCase();
     if (exch !== 'NFO' && exch !== 'BFO') continue;
+
+    const name = (cols[idxName] || '').toUpperCase();
+    const lotSize = idxLot >= 0 ? Number(cols[idxLot] || 0) : 0;
+    if (name && lotSize > 0 && !lotSizes[name]) {
+      lotSizes[name] = lotSize;
+    }
+
+    if (optType !== 'CE' && optType !== 'PE') continue;
+    if (!OPTION_UNDERLYINGS.has(name)) continue;
 
     const expiry = (cols[idxExpiry] || '').slice(0, 10);
     if (!expiry || expiry < todayStr) continue;
@@ -518,11 +528,12 @@ async function getMstockOptionContracts({ apiType, apiKey, accessToken, todayStr
       expiry,
       strike,
       optType,
-      exch
+      exch,
+      lotSize
     });
   }
 
-  cachedOptionMaster = { dateStr: todayStr, byUnderlying };
+  cachedOptionMaster = { dateStr: todayStr, byUnderlying, lotSizes };
   return byUnderlying;
 }
 
@@ -597,7 +608,7 @@ export async function fetchMstockOptionChain({
       if (meta.optType === 'CE') ce.push(row);
       else pe.push(row);
     }
-    return { expiry, chain: { ce, pe } };
+    return { expiry, lotSize: cachedOptionMaster.lotSizes?.[indexKey] || 0, chain: { ce, pe } };
   }
 
   // TYPE A: GET /typea/instruments/quote (falls back to /quote/ohlc)
@@ -630,5 +641,5 @@ export async function fetchMstockOptionChain({
     else pe.push(row);
   }
 
-  return { expiry, chain: { ce, pe } };
+  return { expiry, lotSize: cachedOptionMaster.lotSizes?.[indexKey] || 0, chain: { ce, pe } };
 }

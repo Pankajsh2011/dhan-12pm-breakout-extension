@@ -128,26 +128,46 @@
   <!-- TAB 2.5: PAPER TRADING & BACKTEST -->
   <div id="panePaper" class="hidden">
     <section class="card">
-      <div class="row-between"><strong>📝 Paper Trade &amp; Backtest</strong><span class="sub">Live LTP</span></div>
+      <div class="row-between">
+        <strong>📝 Paper Trade (₹15,00,000)</strong>
+        <button id="btnMpReset" class="btn danger" style="padding:3px 9px;font-size:11px;">🔄 Reset ₹15L</button>
+      </div>
       <div id="paperSummary" class="metrics-grid" style="margin-top:8px;"></div>
     </section>
 
     <section class="card">
-      <strong>➕ Manual Paper Entry</strong>
+      <strong>➕ Order Ticket (Equity / Futures / Options)</strong>
       <div class="metrics-grid">
+        <label>Segment
+          <select id="mpSegment">
+            <option value="EQUITY">📈 Equity (Cash)</option>
+            <option value="INDEX_OPT">🎯 Index Options</option>
+            <option value="INDEX_FUT">📊 Index Futures</option>
+            <option value="STOCK_FUT">⚡ Stock Futures</option>
+          </select>
+        </label>
         <label>Symbol<input id="mpSym" list="mpSymList" placeholder="RELIANCE / NIFTY"></label>
+        <label id="mpStrikeWrap" class="hidden">Strike<input id="mpStrike" list="mpStrikeList" type="number" placeholder="Strike"></label>
+        <label id="mpOptSideWrap" class="hidden">Option
+          <select id="mpOptSide">
+            <option value="CE">CE (Call)</option>
+            <option value="PE">PE (Put)</option>
+          </select>
+        </label>
         <label>Side
           <select id="mpSide">
             <option value="BUY">🟢 BUY (Long)</option>
             <option value="SELL">🔴 SELL (Short)</option>
           </select>
         </label>
-        <label>Qty<input id="mpQty" type="number" min="1" value="50"></label>
+        <label><span id="mpLotLbl">Qty</span><input id="mpLots" type="number" min="1" value="1"></label>
         <label>Entry<input id="mpEntry" type="number" step="0.05" placeholder="Live LTP"></label>
         <label>Stop Loss<input id="mpSl" type="number" step="0.05" placeholder="Optional SL"></label>
         <label>Target<input id="mpTarget" type="number" step="0.05" placeholder="Optional Target"></label>
       </div>
+      <div id="mpLotInfo" class="sub" style="margin-top:6px;"></div>
       <datalist id="mpSymList"></datalist>
+      <datalist id="mpStrikeList"></datalist>
       <div class="row-between" style="margin-top:10px;gap:8px;">
         <button id="btnMpFillLtp" class="btn">⟳ Use Live LTP</button>
         <button id="btnMpPlace" class="btn blue" style="flex:1;">📝 Place Paper Trade</button>

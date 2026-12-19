@@ -1,3 +1,11 @@
+export const DEFAULT_LOT_SIZES = {
+  NIFTY: 75,
+  BANKNIFTY: 30,
+  FINNIFTY: 65,
+  MIDCPNIFTY: 120,
+  SENSEX: 20
+};
+
 export const INDICES = [
   { key: 'NIFTY', name: 'NIFTY 50', securityId: 13, exchangeSegment: 'IDX_I', instrument: 'INDEX' },
   { key: 'BANKNIFTY', name: 'BANK NIFTY', securityId: 25, exchangeSegment: 'IDX_I', instrument: 'INDEX' },

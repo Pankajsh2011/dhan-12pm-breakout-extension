@@ -1,4 +1,4 @@
-import { INDICES, DEFAULT_CONFIG } from './instruments.js';
+import { INDICES, DEFAULT_CONFIG, DEFAULT_LOT_SIZES, DEFAULT_MOMENTUM_STOCKS } from './instruments.js';
 import { getIstTimeInfo, hasBrokerCredentials, getBrokerDisplayName } from './brokerApi.js';
 import { generateMstockTypeAToken } from './mstockApi.js';
 import { fetchCryptoTickers, analyzeCoin } from './crypto.js';
@@ -22,8 +22,9 @@ let mstockGenMsg = '';
 let cryptoState = { loading: false, error: '', rows: [], search: '', selected: 'BTCUSDT', analysis: null, analysisLoading: false, updatedAt: 0 };
 let cryptoTimer = null;
 let detail = null; // { type:'crypto'|'stock', sym, loading, tfs:{}, activeTf, error }
-let paperTrades = []; // [{ id, symbol, side:'BUY'|'SELL', qty, entry, sl, target, status:'OPEN'|'CLOSED', openedAt, closedAt, exitPrice, exitReason, pnl }]
-let paperDraft = { symbol: 'NIFTY', side: 'BUY', qty: 50, entry: '', sl: '', target: '', note: '' };
+const PAPER_START_CAPITAL = 1500000;
+let paperTrades = []; // [{ id, segment, symbol, baseSymbol, side:'BUY'|'SELL', lots, lotSize, qty, entry, sl, target, status:'OPEN'|'CLOSED', openedAt, closedAt, exitPrice, exitReason, pnl }]
+let paperDraft = { segment: 'EQUITY', symbol: 'RELIANCE', optSide: 'CE', optStrike: '', lots: 1, entry: '', sl: '', target: '' };
 const CRYPTO_TFS = ['1s','1m','3m','5m','15m','30m','1h','2h','4h','6h','8h','12h','1d','3d','1w','1M'];
 
 function playChime(isBullish) {
@@ -253,9 +254,37 @@ function renderScreenersTab(allStocks, idxSnap, fno) {
   `;
 }
 
-function getLivePaperLtp(symbol) {
+function getPaperLotSize(segment, baseSym) {
+  if (segment === 'EQUITY' || segment === 'CRYPTO') return 1;
+  const key = String(baseSym || '').toUpperCase();
+  const liveLots = radarState?.lotSizes?.[key];
+  if (liveLots && Number(liveLots) > 0) return Number(liveLots);
+  if (radarState?.fno?.indexKey === key && radarState?.fno?.lotSize > 0) return Number(radarState.fno.lotSize);
+  if (DEFAULT_LOT_SIZES[key]) return DEFAULT_LOT_SIZES[key];
+  return 1;
+}
+
+function getLivePaperLtp(symbol, tr = null) {
   const sym = String(symbol || '').toUpperCase();
-  const snap = radarState?.snapshots?.[sym] || Object.values(radarState?.snapshots || {}).find((s) => s.symbol === sym);
+  if (tr?.segment === 'INDEX_OPT' || /\s+\d+\s+(CE|PE)$/.test(sym)) {
+    const parts = sym.split(/\s+/);
+    const base = tr?.baseSymbol || parts[0];
+    const strike = Number(tr?.strike || parts[1] || 0);
+    const optSide = tr?.optSide || parts[2] || 'CE';
+    const fno = radarState?.fnoByIndex?.[base] || (radarState?.fno?.indexKey === base || !radarState?.fno?.indexKey ? radarState?.fno : null);
+    if (fno) {
+      const row = (fno.strikes || []).find((r) => Number(r.strike) === strike);
+      if (row) {
+        const px = optSide === 'PE' ? Number(row.peLtp) : Number(row.ceLtp);
+        if (Number.isFinite(px) && px > 0) return px;
+      }
+      if (optSide === 'CE' && fno.ce && Number(fno.ce.strike) === strike && fno.ce.ltp > 0) return Number(fno.ce.ltp);
+      if (optSide === 'PE' && fno.pe && Number(fno.pe.strike) === strike && fno.pe.ltp > 0) return Number(fno.pe.ltp);
+    }
+    return null;
+  }
+  const baseKey = tr?.baseSymbol || sym.replace(/\s+FUT$/, '');
+  const snap = radarState?.snapshots?.[baseKey] || Object.values(radarState?.snapshots || {}).find((s) => s.symbol === baseKey);
   if (snap && Number.isFinite(Number(snap.ltp)) && Number(snap.ltp) > 0) return Number(snap.ltp);
   const cr = (cryptoState.rows || []).find((c) => c.symbol === sym || c.base === sym);
   if (cr && Number.isFinite(Number(cr.price)) && Number(cr.price) > 0) return Number(cr.price);
@@ -306,8 +335,10 @@ function renderPaperTab() {
   const open = paperTrades.filter((t) => t.status === 'OPEN');
   const closed = paperTrades.filter((t) => t.status === 'CLOSED');
   let unrealized = 0;
+  let usedMargin = 0;
   for (const tr of open) {
-    const ltp = getLivePaperLtp(tr.symbol);
+    usedMargin += Number(tr.entry || 0) * Number(tr.qty || 1);
+    const ltp = getLivePaperLtp(tr.symbol, tr);
     if (ltp != null) unrealized += calcTradePnl(tr, ltp).pnl;
   }
   let realized = 0, wins = 0, grossWin = 0, grossLoss = 0;
@@ -318,37 +349,81 @@ function renderPaperTab() {
     else if (p < 0) { grossLoss += Math.abs(p); }
   }
   const net = realized + unrealized;
+  const availableCap = PAPER_START_CAPITAL + realized - usedMargin;
+  const netWorth = PAPER_START_CAPITAL + net;
   const winRate = closed.length ? ((wins / closed.length) * 100).toFixed(1) : '0.0';
   const pf = grossLoss > 0 ? (grossWin / grossLoss).toFixed(2) : (grossWin > 0 ? '∞' : '—');
-  const symOptions = [
-    ...INDICES.map((i) => i.key),
-    ...Object.values(radarState?.snapshots || {}).filter((s) => s.type === 'STOCK').map((s) => s.symbol)
-  ];
-  const uniqueSyms = [...new Set(symOptions)];
-  const draftLtp = getLivePaperLtp(paperDraft.symbol);
+
+  const seg = paperDraft.segment || 'EQUITY';
+  const idxKeys = INDICES.map((i) => i.key);
+  const stockSyms = [...new Set([
+    ...Object.values(radarState?.snapshots || {}).filter((s) => s.type === 'STOCK').map((s) => s.symbol),
+    ...DEFAULT_MOMENTUM_STOCKS.map((s) => s.symbol)
+  ])];
+  const symOptions = (seg === 'INDEX_OPT' || seg === 'INDEX_FUT') ? idxKeys : stockSyms;
+  if (!symOptions.includes(paperDraft.symbol)) paperDraft.symbol = symOptions[0];
+
+  const fno = radarState?.fnoByIndex?.[paperDraft.symbol] || radarState?.fno;
+  const strikes = (fno?.strikes || []).map((r) => r.strike);
+  const activeStrike = Number(paperDraft.optStrike || fno?.atmStrike || strikes[0] || 0);
+  const lotSize = getPaperLotSize(seg, paperDraft.symbol);
+  const lots = Math.max(1, Number(paperDraft.lots || 1));
+  const totalQty = lots * lotSize;
+  const fullDisplaySym = seg === 'INDEX_OPT'
+    ? `${paperDraft.symbol} ${activeStrike} ${paperDraft.optSide || 'CE'}`
+    : (seg === 'INDEX_FUT' || seg === 'STOCK_FUT' ? `${paperDraft.symbol} FUT` : paperDraft.symbol);
+  const draftLtp = getLivePaperLtp(fullDisplaySym, {
+    segment: seg,
+    baseSymbol: paperDraft.symbol,
+    strike: activeStrike,
+    optSide: paperDraft.optSide || 'CE'
+  });
 
   return `
     <div class="card">
       <div class="row-between" style="margin-bottom:8px;">
-        <strong>📝 Paper Trading &amp; Backtest Summary</strong>
-        <span class="sub">100% Live LTP Sync</span>
+        <strong>📝 Paper Trading &amp; Backtest (₹15,00,000)</strong>
+        <button class="btn danger" id="btnResetPaperCap" style="padding:3px 9px;font-size:10px;">🔄 Reset ₹15L</button>
       </div>
       <div class="metrics-grid">
-        <div class="metric"><div class="label">Net P&amp;L</div><div class="val ${net >= 0 ? 'pos' : 'neg'}">${net >= 0 ? '+' : ''}₹${formatNum(net)}</div></div>
-        <div class="metric"><div class="label">Live Unrealized</div><div class="val ${unrealized >= 0 ? 'pos' : 'neg'}">${unrealized >= 0 ? '+' : ''}₹${formatNum(unrealized)}</div></div>
-        <div class="metric"><div class="label">Realized P&amp;L</div><div class="val ${realized >= 0 ? 'pos' : 'neg'}">${realized >= 0 ? '+' : ''}₹${formatNum(realized)}</div></div>
+        <div class="metric"><div class="label">Available Capital</div><div class="val">₹${formatNum(availableCap)}</div><div class="mini sub">Used: ₹${formatNum(usedMargin)}</div></div>
+        <div class="metric"><div class="label">Net Worth (Start ₹15L)</div><div class="val ${net >= 0 ? 'pos' : 'neg'}">₹${formatNum(netWorth)}</div><div class="mini ${net >= 0 ? 'pos' : 'neg'}">${net >= 0 ? '+' : ''}₹${formatNum(net)}</div></div>
+        <div class="metric"><div class="label">Unrealized · Realized</div><div class="val"><span class="${unrealized >= 0 ? 'pos' : 'neg'}">${unrealized >= 0 ? '+' : ''}₹${formatNum(unrealized)}</span> · <span class="${realized >= 0 ? 'pos' : 'neg'}">${realized >= 0 ? '+' : ''}₹${formatNum(realized)}</span></div></div>
         <div class="metric"><div class="label">Win Rate · PF</div><div class="val">${winRate}% · ${pf}</div><div class="mini sub">${wins}W / ${closed.length - wins}L (${closed.length} closed)</div></div>
       </div>
     </div>
 
     <div class="card">
-      <strong style="display:block;margin-bottom:8px;">➕ Manual Paper Entry (Live / Backtest)</strong>
+      <strong style="display:block;margin-bottom:8px;">➕ Order Ticket — Equity / Futures / Index Options</strong>
       <div class="form-grid">
+        <div class="field">
+          <label>Segment</label>
+          <select id="pSegment">
+            <option value="EQUITY" ${seg === 'EQUITY' ? 'selected' : ''}>📈 Equity (Cash)</option>
+            <option value="INDEX_OPT" ${seg === 'INDEX_OPT' ? 'selected' : ''}>🎯 Index Options (CE/PE)</option>
+            <option value="INDEX_FUT" ${seg === 'INDEX_FUT' ? 'selected' : ''}>📊 Index Futures</option>
+            <option value="STOCK_FUT" ${seg === 'STOCK_FUT' ? 'selected' : ''}>⚡ Stock Futures</option>
+          </select>
+        </div>
         <div class="field">
           <label>Symbol</label>
           <input id="pSym" list="pSymList" value="${paperDraft.symbol}" placeholder="e.g. RELIANCE, NIFTY" />
-          <datalist id="pSymList">${uniqueSyms.map((s) => `<option value="${s}"></option>`).join('')}</datalist>
+          <datalist id="pSymList">${symOptions.map((s) => `<option value="${s}"></option>`).join('')}</datalist>
         </div>
+        ${seg === 'INDEX_OPT' ? `
+          <div class="field">
+            <label>Option Strike</label>
+            <input id="pOptStrike" list="pStrikeList" type="number" value="${activeStrike || ''}" placeholder="Strike" />
+            <datalist id="pStrikeList">${strikes.map((st) => `<option value="${st}"></option>`).join('')}</datalist>
+          </div>
+          <div class="field">
+            <label>Option Type</label>
+            <select id="pOptSide">
+              <option value="CE" ${(paperDraft.optSide || 'CE') === 'CE' ? 'selected' : ''}>CE (Call)</option>
+              <option value="PE" ${paperDraft.optSide === 'PE' ? 'selected' : ''}>PE (Put)</option>
+            </select>
+          </div>
+        ` : ''}
         <div class="field">
           <label>Side</label>
           <select id="pSide">
@@ -357,8 +432,9 @@ function renderPaperTab() {
           </select>
         </div>
         <div class="field">
-          <label>Qty</label>
-          <input id="pQty" type="number" min="1" value="${paperDraft.qty || 1}" />
+          <label>${seg === 'EQUITY' ? 'Qty (Shares)' : `Lots (1 Lot = ${lotSize} Qty)`}</label>
+          <input id="pLots" type="number" min="1" value="${lots}" />
+          <div class="sub">Total Qty: <b>${totalQty}</b></div>
         </div>
         <div class="field">
           <label>Entry Price ${draftLtp ? `(Live ₹${formatNum(draftLtp)})` : ''}</label>
@@ -375,7 +451,7 @@ function renderPaperTab() {
       </div>
       <div class="row-between" style="margin-top:8px;gap:6px;">
         <button class="btn" id="btnPaperFillLtp">⟳ Use Live LTP</button>
-        <button class="btn primary" id="btnPlacePaper">📝 Place Paper Trade</button>
+        <button class="btn primary" id="btnPlacePaper">📝 Place ${fullDisplaySym} (${totalQty} Qty)</button>
       </div>
     </div>
 
@@ -384,14 +460,14 @@ function renderPaperTab() {
         <strong>⚡ Open Paper Positions (${open.length})</strong>
       </div>
       ${open.length ? open.map((tr) => {
-        const ltp = getLivePaperLtp(tr.symbol);
+        const ltp = getLivePaperLtp(tr.symbol, tr);
         const { pnl, pct } = ltp != null ? calcTradePnl(tr, ltp) : { pnl: 0, pct: 0 };
         return `
           <div style="border-bottom:1px solid var(--border);padding:8px 0;">
             <div class="row-between">
               <div>
-                <strong>${tr.symbol}</strong> <span class="sig-badge ${tr.side === 'BUY' ? 'sig-BREAKOUT_HIGH' : 'sig-BREAKOUT_LOW'}">${tr.side} × ${tr.qty}</span>
-                <div class="sub">Entry ₹${formatNum(tr.entry)} • Live: <b>${ltp != null ? '₹' + formatNum(ltp) : '—'}</b></div>
+                <strong>${tr.symbol}</strong> <span class="sig-badge ${tr.side === 'BUY' ? 'sig-BREAKOUT_HIGH' : 'sig-BREAKOUT_LOW'}">${tr.side} × ${tr.qty}${tr.lotSize > 1 ? ` (${tr.lots}L)` : ''}</span>
+                <div class="sub">${tr.segment || 'EQUITY'} • Entry ₹${formatNum(tr.entry)} • Live: <b>${ltp != null ? '₹' + formatNum(ltp) : '—'}</b></div>
               </div>
               <div style="text-align:right;">
                 <div class="${pnl >= 0 ? 'pos' : 'neg'}" style="font-weight:800;font-size:13px;">${pnl >= 0 ? '+' : ''}₹${formatNum(pnl)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)</div>
@@ -405,7 +481,7 @@ function renderPaperTab() {
             </div>
           </div>
         `;
-      }).join('') : '<div class="sub">No open paper positions. Place one above or from any signal popup!</div>'}
+      }).join('') : '<div class="sub">No open paper positions. Place one above or from F&amp;O / Signal popup!</div>'}
     </div>
 
     <div class="card">
@@ -873,11 +949,13 @@ function render() {
               <div class="label">ATM CE Strike</div>
               <div class="val">${fno.ce ? formatNum(fno.ce.strike) : '—'}</div>
               <div class="mini ${fno.ce && fno.ce.changePct >= 0 ? 'pos' : 'neg'}">${fno.ce ? `Prem ₹${formatNum(fno.ce.ltp)} (${fno.ce.changePct >= 0 ? '+' : ''}${fno.ce.changePct.toFixed(1)}%)` : '—'}</div>
+              ${fno.ce ? `<button class="btn primary" data-buy-opt="CE" style="padding:2px 7px;font-size:10px;margin-top:4px;">📝 Buy CE</button>` : ''}
             </div>
             <div class="metric">
               <div class="label">ATM PE Strike</div>
               <div class="val">${fno.pe ? formatNum(fno.pe.strike) : '—'}</div>
               <div class="mini ${fno.pe && fno.pe.changePct >= 0 ? 'pos' : 'neg'}">${fno.pe ? `Prem ₹${formatNum(fno.pe.ltp)} (${fno.pe.changePct >= 0 ? '+' : ''}${fno.pe.changePct.toFixed(1)}%)` : '—'}</div>
+              ${fno.pe ? `<button class="btn danger" data-buy-opt="PE" style="padding:2px 7px;font-size:10px;margin-top:4px;">📝 Buy PE</button>` : ''}
             </div>
             <div class="metric">
               <div class="label">ATM Strike · PCR</div>
@@ -1496,6 +1574,28 @@ function bindEvents() {
   if (btnDetailRefresh) btnDetailRefresh.onclick = () => { if (detail && detail.type === 'crypto') openCryptoDetail(detail.sym); };
   drawSparkline();
 
+  document.querySelectorAll('[data-buy-opt]').forEach((b) => {
+    b.onclick = () => {
+      const optSide = b.dataset.buyOpt;
+      const fno = radarState?.fno;
+      const row = optSide === 'PE' ? fno?.pe : fno?.ce;
+      if (!row) return;
+      paperDraft = {
+        segment: 'INDEX_OPT',
+        symbol: config.selectedIndexKey,
+        optSide,
+        optStrike: row.strike,
+        side: 'BUY',
+        lots: 1,
+        entry: row.ltp || '',
+        sl: '',
+        target: ''
+      };
+      activeTab = 'paper';
+      render();
+    };
+  });
+
   const btnQuickPaper = document.getElementById('btnQuickPaper');
   if (btnQuickPaper) {
     btnQuickPaper.onclick = () => {
@@ -1504,9 +1604,12 @@ function bindEvents() {
         const pp = (sn.patterns || [])[detail.selPattern || 0] || (sn.patterns || []).find((x) => x.plan);
         const plan = pp?.plan;
         paperDraft = {
+          segment: sn.type === 'INDEX' ? 'INDEX_FUT' : 'EQUITY',
           symbol: detail.sym,
+          optSide: 'CE',
+          optStrike: '',
           side: (pp?.bias === 'BEARISH' || sn.bias === 'BEARISH') ? 'SELL' : 'BUY',
-          qty: 50,
+          lots: sn.type === 'INDEX' ? 1 : 10,
           entry: plan?.entry || sn.ltp || '',
           sl: plan?.sl || '',
           target: plan?.target1 || ''
@@ -1514,9 +1617,12 @@ function bindEvents() {
       } else if (detail && detail.type === 'crypto') {
         const a = detail.tfs[detail.activeTf || '1h'];
         paperDraft = {
+          segment: 'EQUITY',
           symbol: detail.sym,
+          optSide: 'CE',
+          optStrike: '',
           side: a?.tradePlan?.bias === 'BEARISH' ? 'SELL' : 'BUY',
-          qty: 1,
+          lots: 1,
           entry: a?.tradePlan?.entry || detail.ticker?.price || '',
           sl: a?.tradePlan?.sl || '',
           target: a?.tradePlan?.target1 || ''
@@ -1528,12 +1634,64 @@ function bindEvents() {
     };
   }
 
+  const pSegEl = document.getElementById('pSegment');
+  if (pSegEl) {
+    pSegEl.onchange = () => {
+      paperDraft.segment = pSegEl.value;
+      paperDraft.entry = '';
+      render();
+    };
+  }
+  const pSymEl = document.getElementById('pSym');
+  if (pSymEl) {
+    pSymEl.onchange = () => {
+      paperDraft.symbol = pSymEl.value.trim().toUpperCase();
+      paperDraft.entry = '';
+      render();
+    };
+  }
+  const pStrikeEl = document.getElementById('pOptStrike');
+  if (pStrikeEl) {
+    pStrikeEl.onchange = () => {
+      paperDraft.optStrike = pStrikeEl.value;
+      paperDraft.entry = '';
+      render();
+    };
+  }
+  const pOptSideEl = document.getElementById('pOptSide');
+  if (pOptSideEl) {
+    pOptSideEl.onchange = () => {
+      paperDraft.optSide = pOptSideEl.value;
+      paperDraft.entry = '';
+      render();
+    };
+  }
+  const pLotsEl = document.getElementById('pLots');
+  if (pLotsEl) {
+    pLotsEl.onchange = () => {
+      paperDraft.lots = Math.max(1, Number(pLotsEl.value || 1));
+      render();
+    };
+  }
+
+  const btnResetPaperCap = document.getElementById('btnResetPaperCap');
+  if (btnResetPaperCap) {
+    btnResetPaperCap.onclick = async () => {
+      paperTrades = [];
+      await chrome.storage.local.set({ paperTrades });
+      render();
+    };
+  }
+
   const btnPaperFillLtp = document.getElementById('btnPaperFillLtp');
   if (btnPaperFillLtp) {
     btnPaperFillLtp.onclick = () => {
-      const sym = (document.getElementById('pSym')?.value || paperDraft.symbol).trim().toUpperCase();
-      paperDraft.symbol = sym;
-      const ltp = getLivePaperLtp(sym);
+      const seg = document.getElementById('pSegment')?.value || paperDraft.segment;
+      const baseSym = (document.getElementById('pSym')?.value || paperDraft.symbol).trim().toUpperCase();
+      const strike = Number(document.getElementById('pOptStrike')?.value || 0);
+      const optSide = document.getElementById('pOptSide')?.value || 'CE';
+      const disp = seg === 'INDEX_OPT' ? `${baseSym} ${strike} ${optSide}` : baseSym;
+      const ltp = getLivePaperLtp(disp, { segment: seg, baseSymbol: baseSym, strike, optSide });
       if (ltp != null) {
         paperDraft.entry = ltp;
         document.getElementById('pEntry').value = ltp;
@@ -1544,18 +1702,33 @@ function bindEvents() {
   const btnPlacePaper = document.getElementById('btnPlacePaper');
   if (btnPlacePaper) {
     btnPlacePaper.onclick = async () => {
-      const symbol = (document.getElementById('pSym')?.value || '').trim().toUpperCase();
+      const segment = document.getElementById('pSegment')?.value || 'EQUITY';
+      const baseSymbol = (document.getElementById('pSym')?.value || '').trim().toUpperCase();
+      const strike = Number(document.getElementById('pOptStrike')?.value || 0);
+      const optSide = document.getElementById('pOptSide')?.value || 'CE';
       const side = document.getElementById('pSide')?.value || 'BUY';
-      const qty = Math.max(1, Number(document.getElementById('pQty')?.value || 1));
-      const entry = Number(document.getElementById('pEntry')?.value || getLivePaperLtp(symbol) || 0);
+      const lots = Math.max(1, Number(document.getElementById('pLots')?.value || 1));
+      const lotSize = getPaperLotSize(segment, baseSymbol);
+      const qty = lots * lotSize;
+      const symbol = segment === 'INDEX_OPT'
+        ? `${baseSymbol} ${strike} ${optSide}`
+        : (segment === 'INDEX_FUT' || segment === 'STOCK_FUT' ? `${baseSymbol} FUT` : baseSymbol);
+      const meta = { segment, baseSymbol, strike, optSide };
+      const entry = Number(document.getElementById('pEntry')?.value || getLivePaperLtp(symbol, meta) || 0);
       const sl = Number(document.getElementById('pSl')?.value || 0);
       const target = Number(document.getElementById('pTarget')?.value || 0);
-      if (!symbol || !Number.isFinite(entry) || entry <= 0) return;
-      paperDraft = { symbol, side, qty, entry, sl: sl || '', target: target || '' };
+      if (!baseSymbol || !Number.isFinite(entry) || entry <= 0) return;
+      paperDraft = { segment, symbol: baseSymbol, optSide, optStrike: strike || '', side, lots, entry, sl: sl || '', target: target || '' };
       paperTrades.unshift({
         id: `${symbol}-${Date.now()}`,
+        segment,
         symbol,
+        baseSymbol,
+        strike: segment === 'INDEX_OPT' ? strike : null,
+        optSide: segment === 'INDEX_OPT' ? optSide : null,
         side,
+        lots,
+        lotSize,
         qty,
         entry,
         sl: sl > 0 ? sl : null,
@@ -1572,7 +1745,7 @@ function bindEvents() {
     b.onclick = async () => {
       const tr = paperTrades.find((t) => t.id === b.dataset.exitPaper);
       if (!tr) return;
-      const ltp = getLivePaperLtp(tr.symbol) ?? tr.entry;
+      const ltp = getLivePaperLtp(tr.symbol, tr) ?? tr.entry;
       tr.status = 'CLOSED';
       tr.exitPrice = ltp;
       tr.exitReason = 'Manual Exit';

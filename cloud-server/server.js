@@ -2,7 +2,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { INDICES, DEFAULT_MOMENTUM_STOCKS, DEFAULT_CONFIG, COMMODITIES } from '../instruments.js';
+import { INDICES, DEFAULT_MOMENTUM_STOCKS, DEFAULT_CONFIG, COMMODITIES, DEFAULT_LOT_SIZES } from '../instruments.js';
+import { getCachedMstockLotSizes } from '../mstockApi.js';
 import {
   fetchMarketOhlcUnified,
   fetchIntradayCandlesUnified,
@@ -347,6 +348,7 @@ async function runCloudScan(forcePatterns = false) {
             state.fno = {
               indexKey: config.selectedIndexKey,
               expiry: res.expiry,
+              lotSize: res.lotSize || getCachedMstockLotSizes()[config.selectedIndexKey] || DEFAULT_LOT_SIZES[config.selectedIndexKey] || 1,
               atmStrike: ev.atmStrike,
               ce: ev.ce,
               pe: ev.pe,
@@ -361,6 +363,7 @@ async function runCloudScan(forcePatterns = false) {
             };
             state.fnoByIndex = state.fnoByIndex || {};
             state.fnoByIndex[config.selectedIndexKey] = state.fno;
+            state.lotSizes = { ...DEFAULT_LOT_SIZES, ...getCachedMstockLotSizes() };
             for (const signal of ev.signals) {
               const pKey = `${config.selectedIndexKey}-${signal.code}`;
               const lastAt = state.detectorStates[pKey]?.lastAlertAt || 0;

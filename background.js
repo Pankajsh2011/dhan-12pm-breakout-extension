@@ -1,4 +1,5 @@
-import { INDICES, DEFAULT_MOMENTUM_STOCKS, DEFAULT_CONFIG, COMMODITIES } from './instruments.js';
+import { INDICES, DEFAULT_MOMENTUM_STOCKS, DEFAULT_CONFIG, COMMODITIES, DEFAULT_LOT_SIZES } from './instruments.js';
+import { getCachedMstockLotSizes } from './mstockApi.js';
 import {
   fetchMarketOhlcUnified,
   fetchIntradayCandlesUnified,
@@ -409,7 +410,9 @@ async function runMarketScan({ forceIntradayBackfill = false, scanPatterns = fal
               now
             });
             state.fno = {
+              indexKey: config.selectedIndexKey,
               expiry: res.expiry,
+              lotSize: res.lotSize || getCachedMstockLotSizes()[config.selectedIndexKey] || DEFAULT_LOT_SIZES[config.selectedIndexKey] || 1,
               atmStrike: ev.atmStrike,
               ce: ev.ce,
               pe: ev.pe,
@@ -422,6 +425,7 @@ async function runMarketScan({ forceIntradayBackfill = false, scanPatterns = fal
               strikes: ev.strikes,
               updatedAt: now
             };
+            state.lotSizes = { ...DEFAULT_LOT_SIZES, ...getCachedMstockLotSizes() };
             for (const signal of ev.signals) {
               const pKey = `${config.selectedIndexKey}-${signal.code}`;
               const lastAt = state.detectorStates[pKey]?.lastAlertAt || 0;
