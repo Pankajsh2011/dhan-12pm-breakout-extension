@@ -113,26 +113,31 @@ export function detectAllPatterns(candles) {
     }
   };
 
-  // 1. Bullish & Bearish Engulfing
+  // 1. Perfect 80% to 120% Bullish & Bearish Engulfing
   const prevBody = Math.abs(prev.close - prev.open);
   const lastBody = Math.abs(last.close - last.open);
+  const engulfRatio = prevBody > 0 ? lastBody / prevBody : 0;
   if (
+    prevBody > 0 &&
     prev.close < prev.open &&
     last.close > last.open &&
-    last.open <= prev.close &&
-    last.close >= prev.open &&
-    lastBody > prevBody * 1.05
+    last.open <= prev.close * 1.001 &&
+    last.close >= prev.open - prevBody * 0.20 &&
+    engulfRatio >= 0.80 &&
+    engulfRatio <= 1.20
   ) {
-    add('BULLISH_ENGULFING', 'Bullish Engulfing', 'BULLISH', 'Candlestick', 'Green candle engulfed prior red candle');
+    add('BULLISH_ENGULFING', 'Perfect Bullish Engulfing (80–120%)', 'BULLISH', 'Candlestick', `Green candle engulfed ${(engulfRatio * 100).toFixed(0)}% of prior red candle`);
   }
   if (
+    prevBody > 0 &&
     prev.close > prev.open &&
     last.close < last.open &&
-    last.open >= prev.close &&
-    last.close <= prev.open &&
-    lastBody > prevBody * 1.05
+    last.open >= prev.close * 0.999 &&
+    last.close <= prev.open + prevBody * 0.20 &&
+    engulfRatio >= 0.80 &&
+    engulfRatio <= 1.20
   ) {
-    add('BEARISH_ENGULFING', 'Bearish Engulfing', 'BEARISH', 'Candlestick', 'Red candle engulfed prior green candle');
+    add('BEARISH_ENGULFING', 'Perfect Bearish Engulfing (80–120%)', 'BEARISH', 'Candlestick', `Red candle engulfed ${(engulfRatio * 100).toFixed(0)}% of prior green candle`);
   }
 
   // 2. Fair Value Gap (Gap / Imbalance)
@@ -758,5 +763,13 @@ export function detectAllPatterns(candles) {
       add('FRESH_DEMAND_BUY', 'Fresh Demand — Buy Setup ↑', 'BULLISH', 'SMC Checklist', 'Momentum shift + retrace into fresh demand OB + bullish rejection (buy on confirmation)');
     }
   }
-  return detected;
+  // Only keep OTE Zone Entry + Perfect (80-120%) Bullish/Bearish Engulfing enabled;
+  // all other patterns remain in code above but are disabled here.
+  const ENABLED_PATTERNS = new Set([
+    'BULLISH_ENGULFING',
+    'BEARISH_ENGULFING',
+    'OTE_ENTRY_BULL',
+    'OTE_ENTRY_BEAR'
+  ]);
+  return detected.filter((d) => ENABLED_PATTERNS.has(d.code));
 }

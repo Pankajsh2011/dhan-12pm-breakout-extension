@@ -124,29 +124,50 @@ export async function fetchMstockOhlc({
 
     if (queryPairs.length === 0) return out;
 
-    const qs = queryPairs.map((p) => `i=${encodeURIComponent(p)}`).join('&');
-    const res = await fetch(`${MSTOCK_BASE}/typea/instruments/quote/ohlc?${qs}`, {
-      method: 'GET',
-      headers,
-      signal: AbortSignal.timeout(8000)
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok || json.status === 'error' || json.status === false) {
-      throw new Error(json.message || json.error || `mStock Type A API Error (${res.status})`);
+    const BATCH = 40;
+    const chunks = [];
+    for (let i = 0; i < queryPairs.length; i += BATCH) {
+      chunks.push(queryPairs.slice(i, i + BATCH));
     }
-    const data = json.data || {};
-    for (const [k, raw] of Object.entries(data)) {
-      const tokStr = raw?.instrument_token != null ? String(raw.instrument_token) : null;
-      const target =
-        keyToTarget.get(k) ||
-        keyToTarget.get(k.replace(/-EQ$/, '')) ||
-        (tokStr ? (idxTokenToTarget.get(tokStr) || eqTokenToTarget.get(tokStr)) : null);
-      const norm = normalizeOhlcItem(raw);
-      if (target && norm) out[target.seg][target.id] = norm;
+    let lastSampleKeys = 'none';
+    const responses = await Promise.allSettled(
+      chunks.map(async (chunk) => {
+        const qs = chunk.map((p) => `i=${encodeURIComponent(p)}`).join('&');
+        const res = await fetch(`${MSTOCK_BASE}/typea/instruments/quote/ohlc?${qs}`, {
+          method: 'GET',
+          headers,
+          signal: AbortSignal.timeout(10000)
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.status === 'error' || json.status === false) {
+          throw new Error(json.message || json.error || `mStock Type A API Error (${res.status})`);
+        }
+        return json.data || {};
+      })
+    );
+
+    let firstErr = null;
+    for (const r of responses) {
+      if (r.status !== 'fulfilled') {
+        if (!firstErr) firstErr = r.reason;
+        continue;
+      }
+      const data = r.value;
+      const ks = Object.keys(data);
+      if (ks.length) lastSampleKeys = ks.slice(0, 5).join(', ');
+      for (const [k, raw] of Object.entries(data)) {
+        const tokStr = raw?.instrument_token != null ? String(raw.instrument_token) : null;
+        const target =
+          keyToTarget.get(k) ||
+          keyToTarget.get(k.replace(/-EQ$/, '')) ||
+          (tokStr ? (idxTokenToTarget.get(tokStr) || eqTokenToTarget.get(tokStr)) : null);
+        const norm = normalizeOhlcItem(raw);
+        if (target && norm) out[target.seg][target.id] = norm;
+      }
     }
     if (Object.keys(out.IDX_I).length === 0 && Object.keys(out.NSE_EQ).length === 0) {
-      const sampleKeys = Object.keys(data).slice(0, 5).join(', ') || 'none';
-      throw new Error(`mStock Type A returned no matching quotes (keys: ${sampleKeys}). Check API Type (A/B) or Token.`);
+      if (firstErr) throw firstErr;
+      throw new Error(`mStock Type A returned no matching quotes (keys: ${lastSampleKeys}). Check API Type (A/B) or Token.`);
     }
     return out;
   }

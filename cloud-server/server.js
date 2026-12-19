@@ -241,9 +241,9 @@ async function runCloudScan(forcePatterns = false) {
     if (shouldScanPatterns) {
       const sortedStocks = [...stockRows]
         .sort((a, b) => Math.abs(b.result.changePct || 0) - Math.abs(a.result.changePct || 0));
-      const targets = forcePatterns ? sortedStocks : sortedStocks.slice(0, 8);
-      for (let i = 0; i < targets.length; i += 6) {
-        const batch = targets.slice(i, i + 6);
+      const targets = forcePatterns ? sortedStocks : sortedStocks.slice(0, 20);
+      for (let i = 0; i < targets.length; i += 10) {
+        const batch = targets.slice(i, i + 10);
         await Promise.allSettled(batch.map(async ({ st, result, ltp }) => {
           try {
             const intra = await fetchIntradayCandlesUnified(config, {

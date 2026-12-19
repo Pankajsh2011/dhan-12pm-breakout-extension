@@ -23,6 +23,8 @@ let selectedIndex = localStorage.getItem('radarIdx') || 'NIFTY';
 let actionSegment = 'ALL'; // 'ALL' | 'FNO' | 'CRYPTO'
 let screenerTab = 'GAINERS';
 let selectedPatternCode = 'ALL';
+let sigSegment = 'ALL'; // Signals tab: ALL | STOCK | COMMODITY | OPTION
+let sigPattern = 'ALL'; // Signals tab: exact signal/pattern code
 let stockQuery = '';
 let globalRegion = 'US';
 let globalCache = { loading: false, rows: [], error: '' };
@@ -436,7 +438,7 @@ function renderStockAction(allStocks, fno) {
     return;
   }
 
-  $('stockActionBody').innerHTML = `<div class="stock-grid">${list.slice(0, 12).map((s) => {
+  $('stockActionBody').innerHTML = `<div class="stock-grid">${list.slice(0, 50).map((s) => {
     const lo = Number(s.ohlc?.low || s.low12 || s.ltp);
     const hi = Number(s.ohlc?.high || s.high12 || s.ltp);
     const pct = hi > lo ? Math.max(5, Math.min(95, ((s.ltp - lo) / (hi - lo)) * 100)) : 50;
@@ -585,10 +587,33 @@ function render(state) {
 
   const alerts = state.alerts || [];
   $('navSigLbl').textContent = `Signals (${alerts.length})`;
-  $('sigCountLabel').textContent = String(alerts.length);
-  $('alertsBody').innerHTML = alerts.length ? alerts.slice(0, 40).map((a, i) =>
-    `<div class="alert-item" data-alert-idx="${i}"><b>${a.symbol}</b> <span class="sig-badge sig-${a.signal}">${a.signalLabel || a.signal}</span><div class="detail">${a.detail || ''}</div></div>`).join('')
-    : 'No signals yet';
+  // Segment pills (server alert.type: STOCK/COMMODITY/OPTION)
+  const segCounts = new Map();
+  for (const a of alerts) { const k = a.type || 'OTHER'; segCounts.set(k, (segCounts.get(k) || 0) + 1); }
+  const segBar = $('sigSegBar');
+  if (segBar) {
+    segBar.innerHTML = `<button class="filter-pill ${sigSegment === 'ALL' ? 'active' : ''}" data-sig-seg="ALL">All Segments</button>` +
+      [...segCounts.entries()].sort((x, y) => y[1] - x[1]).map(([k, c]) =>
+        `<button class="filter-pill ${sigSegment === k ? 'active' : ''}" data-sig-seg="${k}">${k} (${c})</button>`).join('');
+    segBar.querySelectorAll('[data-sig-seg]').forEach((b) => { b.onclick = () => { sigSegment = b.dataset.sigSeg; if (lastState) render(lastState); }; });
+  }
+  // Pattern pills (server alert.signal = pattern code for pattern alerts)
+  const sigPatCounts = new Map();
+  for (const a of alerts) { const k = a.signal; if (!k) continue; const cur = sigPatCounts.get(k) || { code: k, label: a.signalLabel || k, count: 0 }; cur.count++; sigPatCounts.set(k, cur); }
+  const sigPatBar = $('sigPatternBar');
+  if (sigPatBar) {
+    const patItems = [...sigPatCounts.values()].sort((a, b) => b.count - a.count);
+    sigPatBar.innerHTML = patItems.length ? `<button class="filter-pill ${sigPattern === 'ALL' ? 'active' : ''}" data-sig-pat="ALL">All Patterns</button>` +
+      patItems.map((it) => `<button class="filter-pill ${sigPattern === it.code ? 'active' : ''}" data-sig-pat="${it.code}">${it.label} (${it.count})</button>`).join('') : '';
+    sigPatBar.querySelectorAll('[data-sig-pat]').forEach((b) => { b.onclick = () => { sigPattern = b.dataset.sigPat; if (lastState) render(lastState); }; });
+  }
+  const filteredAlerts = alerts.filter((a) =>
+    (sigSegment === 'ALL' || (a.type || 'OTHER') === sigSegment) &&
+    (sigPattern === 'ALL' || a.signal === sigPattern));
+  $('sigCountLabel').textContent = `${filteredAlerts.length}/${alerts.length}`;
+  $('alertsBody').innerHTML = filteredAlerts.length ? filteredAlerts.slice(0, 40).map((a, i) =>
+    `<div class="alert-item ${a.bias || ''}" data-alert-idx="${alerts.indexOf(a)}"><b>${a.symbol}</b> <span class="sig-badge sig-${a.signal}">${a.signalLabel || a.signal}</span> <span class="sub">· ${a.type || ''}</span>${a.indexAlignedSignal ? ' <span class="pill ok">🎯 Index Aligned</span>' : ''}<div class="detail">LTP: ₹${fmtNum(a.ltp)} • ${a.detail || ''} • ${a.changePct >= 0 ? '+' : ''}${Number(a.changePct || 0).toFixed(2)}% • ${a.timestamp ? new Date(a.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : ''}</div></div>`).join('')
+    : (alerts.length ? 'Is filter par koi signal nahi — dusra pattern/segment chuno.' : 'No signals yet');
 
   document.querySelectorAll('[data-open-sym]').forEach((el) => {
     el.onclick = (e) => { e.stopPropagation(); openDetailModal(el.dataset.openSym); };
