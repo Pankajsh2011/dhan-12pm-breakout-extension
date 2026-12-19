@@ -103,13 +103,35 @@ export function detectAllPatterns(candles) {
   const prev = candles[n - 2];
   const prev2 = candles[n - 3];
 
+  const formatCandleIst = (ts) => {
+    if (!Number.isFinite(Number(ts)) || Number(ts) <= 0) return 'Live IST';
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).format(new Date(Number(ts) * 1000)) + ' IST';
+  };
+  const candleTime = formatCandleIst(last.timestamp);
+
   const add = (code, label, bias, category, detail) => {
     if (!detected.some((d) => d.code === code)) {
       const plan = bias === 'BULLISH' || bias === 'BEARISH' ? buildTradePlan(candles, bias) : null;
       const planText = plan
-        ? ` | 🎯 Entry ₹${plan.entry} SL ₹${plan.sl} T1 ₹${plan.target1} T2 ₹${plan.target2} RR 1:${plan.rr}`
+        ? ` | 🎯 Entry ₹${plan.entry} | SL ₹${plan.sl} | T1 ₹${plan.target1} | T2 ₹${plan.target2} (RR 1:${plan.rr})`
         : '';
-      detected.push({ code, label, bias, category, detail: detail + planText, price: last.close, ...(plan ? { plan } : {}) });
+      detected.push({
+        code,
+        label,
+        bias,
+        category,
+        candleTime,
+        detail: `⏰ ${candleTime} • ${detail}${planText}`,
+        price: last.close,
+        ...(plan ? { plan } : {})
+      });
     }
   };
 

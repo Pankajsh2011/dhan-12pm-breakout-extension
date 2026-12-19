@@ -272,7 +272,7 @@ export const DEFAULT_CONFIG = {
   shoonyaSessionToken: '',
   tokenSavedAt: 0,
   selectedIndexKey: 'NIFTY',
-  patternInterval: '5', // '5' | '15' | '25'
+  patternInterval: '25', // '5' | '15' | '25'
   pollIntervalSec: 5,
   breakoutBufferPct: 0.05,
   touchZonePct: 0.08,

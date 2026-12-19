@@ -391,12 +391,12 @@ function renderStockAction(allStocks, fno) {
       return o > 0 && h > 0 && Math.abs(o - h) / h <= 0.0025;
     }).sort((a, b) => (a.changePct || 0) - (b.changePct || 0));
   } else if (screenerTab === 'BREAKOUT') {
-    list = list.filter((s) => s.signal === 'BREAKOUT_HIGH' || s.signal === 'BREAKOUT_LOW');
+    list = list.filter((s) => ['REVERSE_FROM_HIGH', 'REVERSE_FROM_LOW'].includes(s.signal));
   } else if (screenerTab === 'PATTERNS') {
     list = list.filter((s) => (s.patterns || []).length > 0);
   } else if (screenerTab === 'ENGULF_12PM') {
-    const isEngulf = (s) => (s.patterns || []).some((p) => /ENGULF|BREAKER/i.test(p.code || p.label || ''));
-    const is12Pm = (s) => ['BREAKOUT_HIGH', 'BREAKOUT_LOW', 'REVERSE_FROM_HIGH', 'REVERSE_FROM_LOW', 'TOUCH_HIGH', 'TOUCH_LOW'].includes(s.signal);
+    const isEngulf = (s) => (s.patterns || []).some((p) => /ENGULF|OTE/i.test(p.code || p.label || ''));
+    const is12Pm = (s) => ['REVERSE_FROM_HIGH', 'REVERSE_FROM_LOW'].includes(s.signal);
     list = list
       .filter((s) => isEngulf(s) || is12Pm(s))
       .sort((a, b) => ((isEngulf(b) && is12Pm(b) ? 2 : 0) + (isEngulf(b) ? 1 : 0)) - ((isEngulf(a) && is12Pm(a) ? 2 : 0) + (isEngulf(a) ? 1 : 0)));

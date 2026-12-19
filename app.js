@@ -567,7 +567,7 @@ function render() {
     .filter((s) => s.type === 'STOCK')
     .filter((s) => {
       if (stockFilter === 'SIGNALS') {
-        return ['BREAKOUT_HIGH', 'BREAKOUT_LOW', 'REVERSE_FROM_HIGH', 'REVERSE_FROM_LOW', 'TOUCH_HIGH', 'TOUCH_LOW'].includes(s.signal);
+        return ['REVERSE_FROM_HIGH', 'REVERSE_FROM_LOW'].includes(s.signal);
       }
       if (stockFilter === 'PATTERNS') {
         return Array.isArray(s.patterns) && s.patterns.length > 0;
@@ -576,9 +576,9 @@ function render() {
         return s.indexAlignedSignal;
       }
       if (stockFilter === 'ENGULF_12PM') {
-        const hasEngulf = Array.isArray(s.patterns) && s.patterns.some((p) => /ENGULF|BREAKER/i.test(p.code || p.label || ''));
-        const has12Pm = ['BREAKOUT_HIGH', 'BREAKOUT_LOW', 'REVERSE_FROM_HIGH', 'REVERSE_FROM_LOW', 'TOUCH_HIGH', 'TOUCH_LOW'].includes(s.signal);
-        return hasEngulf || has12Pm;
+        const hasEngulf = Array.isArray(s.patterns) && s.patterns.some((p) => /ENGULF|OTE/i.test(p.code || p.label || ''));
+        const has12PmRev = ['REVERSE_FROM_HIGH', 'REVERSE_FROM_LOW'].includes(s.signal);
+        return hasEngulf || has12PmRev;
       }
       return true;
     })

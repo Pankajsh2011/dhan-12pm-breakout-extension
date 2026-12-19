@@ -104,7 +104,7 @@ async function runCloudScan(forcePatterns = false) {
     const newAlerts = [];
     const now = Date.now();
     const shouldScanPatterns = forcePatterns || (now - (state.lastPatternScanAt || 0) >= 60 * 1000);
-    const interval = config.patternInterval || '5';
+    const interval = config.patternInterval || '25';
 
     for (const idx of INDICES) {
       const item = idxFeed[String(idx.securityId)];
@@ -259,6 +259,18 @@ async function runCloudScan(forcePatterns = false) {
               result.low12 = intra.range12.low12;
             }
             if (intra.candles?.length >= 12) {
+              const lastC = intra.candles[intra.candles.length - 1];
+              const dHigh = Math.max(Number(result.high12 || 0), Number(result.ohlc?.high || 0));
+              const dLow = Math.min(Number(result.low12 || Infinity), Number(result.ohlc?.low || Infinity));
+              if (dHigh > 0 && lastC.high >= dHigh * 0.9985 && lastC.close < lastC.open && lastC.close < dHigh) {
+                result.signal = 'REVERSE_FROM_HIGH';
+                result.signalLabel = 'Touch High & Reverse ↓';
+                result.bias = 'BEARISH';
+              } else if (Number.isFinite(dLow) && dLow > 0 && lastC.low <= dLow * 1.0015 && lastC.close > lastC.open && lastC.close > dLow) {
+                result.signal = 'REVERSE_FROM_LOW';
+                result.signalLabel = 'Touch Low & Reverse ↑';
+                result.bias = 'BULLISH';
+              }
               const pats = detectAllPatterns(intra.candles);
               state.patternsBySymbol[st.symbol] = pats;
               result.patterns = pats;

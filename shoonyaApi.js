@@ -141,7 +141,7 @@ export async function fetchShoonyaIntradayCandles({
 
   const startEpoch = Math.floor(new Date(`${dateStr}T09:00:00+05:30`).getTime() / 1000);
   const endEpoch = Math.floor(new Date(`${dateStr}T15:35:00+05:30`).getTime() / 1000);
-  const intrv = String(interval === '25' ? '15' : (interval || '5'));
+  const intrv = String(interval === '25' ? '5' : (interval || '5'));
 
   const raw = await shoonyaPost('TPSeries', {
     uid,
@@ -182,8 +182,27 @@ export async function fetchShoonyaIntradayCandles({
     }
   }
 
+  let finalCandles = candles;
+  if (String(interval) === '25') {
+    const buckets = new Map();
+    for (const c of candles) {
+      const ist = getIstTimeInfo(new Date(c.timestamp * 1000));
+      const idx = Math.floor((ist.totalMinutes - (9 * 60 + 15)) / 25);
+      const key = `${ist.dateStr}#${idx}`;
+      const cur = buckets.get(key);
+      if (!cur) buckets.set(key, { ...c });
+      else {
+        cur.high = Math.max(cur.high, c.high);
+        cur.low = Math.min(cur.low, c.low);
+        cur.close = c.close;
+        cur.volume = (cur.volume || 0) + (c.volume || 0);
+      }
+    }
+    finalCandles = [...buckets.values()].sort((a, b) => a.timestamp - b.timestamp);
+  }
+
   return {
-    candles,
+    candles: finalCandles,
     range12: candleCount12 > 0 && Number.isFinite(high12) && Number.isFinite(low12)
       ? { high12, low12, candleCount: candleCount12 }
       : null

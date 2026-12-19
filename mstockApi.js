@@ -27,15 +27,35 @@ function buildMstockHeaders({ apiType, apiKey, accessToken }) {
   return headers;
 }
 
+function resampleTo25Min(candles) {
+  if (!Array.isArray(candles) || !candles.length) return [];
+  const buckets = new Map();
+  for (const c of candles) {
+    const ist = getIstTimeInfo(new Date(c.timestamp * 1000));
+    const idx = Math.floor((ist.totalMinutes - (9 * 60 + 15)) / 25);
+    const key = `${ist.dateStr}#${idx}`;
+    const cur = buckets.get(key);
+    if (!cur) {
+      buckets.set(key, { ...c });
+    } else {
+      cur.high = Math.max(cur.high, c.high);
+      cur.low = Math.min(cur.low, c.low);
+      cur.close = c.close;
+      cur.volume = (cur.volume || 0) + (c.volume || 0);
+    }
+  }
+  return [...buckets.values()].sort((a, b) => a.timestamp - b.timestamp);
+}
+
 function mapIntervalToMstock(interval) {
-  const s = String(interval || '5');
+  const s = String(interval || '25');
   const map = {
     '1': 'ONE_MINUTE',
     '3': 'THREE_MINUTE',
     '5': 'FIVE_MINUTE',
     '10': 'TEN_MINUTE',
     '15': 'FIFTEEN_MINUTE',
-    '25': 'FIFTEEN_MINUTE',
+    '25': 'FIVE_MINUTE',
     '30': 'THIRTY_MINUTE',
     '60': 'ONE_HOUR'
   };
@@ -43,14 +63,14 @@ function mapIntervalToMstock(interval) {
 }
 
 function mapTypeAInterval(interval) {
-  const s = String(interval || '5');
+  const s = String(interval || '25');
   const map = {
     '1': 'minute',
     '3': '3minute',
     '5': '5minute',
     '10': '10minute',
     '15': '15minute',
-    '25': '15minute',
+    '25': '5minute',
     '30': '30minute',
     '60': '60minute'
   };
@@ -344,9 +364,10 @@ export async function fetchMstockIntradayCandles({
   }
 
   candles.sort((a, b) => a.timestamp - b.timestamp);
+  const finalCandles = String(interval) === '25' ? resampleTo25Min(candles) : candles;
 
   return {
-    candles,
+    candles: finalCandles,
     range12: candleCount12 > 0 && Number.isFinite(high12) && Number.isFinite(low12)
       ? { high12, low12, candleCount: candleCount12 }
       : null
