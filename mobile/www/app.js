@@ -32,6 +32,153 @@ let cryptoState = { loading: false, rows: [], search: '', error: '' };
 let pollTimer = null;
 let lastState = null;
 let activeDetail = null;
+let paperTrades = [];
+try { paperTrades = JSON.parse(localStorage.getItem('radarPaperTrades') || '[]'); } catch (_) { paperTrades = []; }
+
+function savePaperTrades() {
+  localStorage.setItem('radarPaperTrades', JSON.stringify(paperTrades));
+}
+
+function getPaperLtp(sym) {
+  const s = String(sym || '').toUpperCase();
+  const snap = lastState?.snapshots?.[s] || Object.values(lastState?.snapshots || {}).find((x) => x.symbol === s);
+  if (snap && Number.isFinite(Number(snap.ltp)) && Number(snap.ltp) > 0) return Number(snap.ltp);
+  const cr = (cryptoState.rows || []).find((c) => c.symbol === s || c.base === s);
+  if (cr && Number.isFinite(Number(cr.price)) && Number(cr.price) > 0) return Number(cr.price);
+  return null;
+}
+
+function calcMobPnl(tr, ltp) {
+  const px = Number(ltp || tr.exitPrice || tr.entry);
+  const diff = tr.side === 'SELL' ? (Number(tr.entry) - px) : (px - Number(tr.entry));
+  const pnl = diff * Number(tr.qty || 1);
+  const pct = Number(tr.entry) > 0 ? (diff / Number(tr.entry)) * 100 : 0;
+  return { pnl, pct, px };
+}
+
+function evaluateMobPaperTrades() {
+  if (!paperTrades.length) return;
+  let changed = false;
+  const now = Date.now();
+  for (const tr of paperTrades) {
+    if (tr.status !== 'OPEN') continue;
+    const ltp = getPaperLtp(tr.symbol);
+    if (ltp == null) continue;
+    const sl = Number(tr.sl || 0), tgt = Number(tr.target || 0);
+    let hitPrice = null, hitReason = '';
+    if (tr.side === 'BUY') {
+      if (sl > 0 && ltp <= sl) { hitPrice = sl; hitReason = '🛑 SL Hit'; }
+      else if (tgt > 0 && ltp >= tgt) { hitPrice = tgt; hitReason = '🎯 Target Hit'; }
+    } else {
+      if (sl > 0 && ltp >= sl) { hitPrice = sl; hitReason = '🛑 SL Hit'; }
+      else if (tgt > 0 && ltp <= tgt) { hitPrice = tgt; hitReason = '🎯 Target Hit'; }
+    }
+    if (hitPrice !== null) {
+      tr.status = 'CLOSED';
+      tr.exitPrice = hitPrice;
+      tr.exitReason = hitReason;
+      tr.closedAt = now;
+      tr.pnl = calcMobPnl(tr, hitPrice).pnl;
+      changed = true;
+    }
+  }
+  if (changed) savePaperTrades();
+}
+
+function renderPaperSection() {
+  const open = paperTrades.filter((t) => t.status === 'OPEN');
+  const closed = paperTrades.filter((t) => t.status === 'CLOSED');
+  $('navPaperLbl').textContent = open.length ? `Paper (${open.length})` : 'Paper';
+  $('mpOpenCount').textContent = String(open.length);
+
+  let unrealized = 0;
+  for (const tr of open) {
+    const ltp = getPaperLtp(tr.symbol);
+    if (ltp != null) unrealized += calcMobPnl(tr, ltp).pnl;
+  }
+  let realized = 0, wins = 0, gw = 0, gl = 0;
+  for (const tr of closed) {
+    const p = Number(tr.pnl ?? calcMobPnl(tr, tr.exitPrice).pnl);
+    realized += p;
+    if (p > 0) { wins++; gw += p; } else if (p < 0) gl += Math.abs(p);
+  }
+  const net = realized + unrealized;
+  const wr = closed.length ? ((wins / closed.length) * 100).toFixed(1) : '0.0';
+  const pf = gl > 0 ? (gw / gl).toFixed(2) : (gw > 0 ? '∞' : '—');
+
+  $('paperSummary').innerHTML = `
+    <div class="metric"><div class="label">Net P&amp;L</div><div class="val ${net >= 0 ? 'pos' : 'neg'}">${net >= 0 ? '+' : ''}₹${fmtNum(net)}</div></div>
+    <div class="metric"><div class="label">Live Unrealized</div><div class="val ${unrealized >= 0 ? 'pos' : 'neg'}">${unrealized >= 0 ? '+' : ''}₹${fmtNum(unrealized)}</div></div>
+    <div class="metric"><div class="label">Realized P&amp;L</div><div class="val ${realized >= 0 ? 'pos' : 'neg'}">${realized >= 0 ? '+' : ''}₹${fmtNum(realized)}</div></div>
+    <div class="metric"><div class="label">Win Rate · PF</div><div class="val">${wr}% · ${pf}</div></div>
+  `;
+
+  const syms = [...new Set([...INDEX_ORDER, ...Object.values(lastState?.snapshots || {}).filter((s) => s.type === 'STOCK').map((s) => s.symbol)])];
+  if ($('mpSymList')) $('mpSymList').innerHTML = syms.map((s) => `<option value="${s}"></option>`).join('');
+
+  $('mpOpenBody').innerHTML = open.length ? open.map((tr) => {
+    const ltp = getPaperLtp(tr.symbol);
+    const { pnl, pct } = ltp != null ? calcMobPnl(tr, ltp) : { pnl: 0, pct: 0 };
+    return `
+      <div style="border-bottom:1px solid var(--line);padding:8px 0;">
+        <div class="row-between">
+          <div>
+            <b>${tr.symbol}</b> <span class="sig-badge ${tr.side === 'BUY' ? 'sig-BREAKOUT_HIGH' : 'sig-BREAKOUT_LOW'}">${tr.side} × ${tr.qty}</span>
+            <div class="sub">Entry ₹${fmtNum(tr.entry)} · Live <b>${ltp != null ? '₹' + fmtNum(ltp) : '—'}</b></div>
+          </div>
+          <div style="text-align:right;">
+            <div class="${pnl >= 0 ? 'pos' : 'neg'}" style="font-weight:800;">${pnl >= 0 ? '+' : ''}₹${fmtNum(pnl)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)</div>
+            <button class="btn danger" data-mp-exit="${tr.id}" style="padding:3px 8px;font-size:11px;margin-top:4px;">✕ Exit @ LTP</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:6px;align-items:center;">
+          <span class="sub">SL</span><input data-mp-sl="${tr.id}" type="number" step="0.05" value="${tr.sl || ''}" style="padding:4px 6px;font-size:12px;">
+          <span class="sub">Tgt</span><input data-mp-tgt="${tr.id}" type="number" step="0.05" value="${tr.target || ''}" style="padding:4px 6px;font-size:12px;">
+          <button class="btn" data-mp-mod="${tr.id}" style="padding:4px 8px;font-size:11px;">Update</button>
+        </div>
+      </div>
+    `;
+  }).join('') : 'No open positions.';
+
+  $('mpClosedBody').innerHTML = closed.length ? [...closed].reverse().slice(0, 40).map((tr) => {
+    const p = Number(tr.pnl ?? calcMobPnl(tr, tr.exitPrice).pnl);
+    return `
+      <div class="row-between" style="border-bottom:1px solid var(--line);padding:6px 0;">
+        <div><b>${tr.symbol}</b> <span class="sub">${tr.side} × ${tr.qty} · ${tr.exitReason || 'Closed'}</span><div class="sub">₹${fmtNum(tr.entry)} → ₹${fmtNum(tr.exitPrice)}</div></div>
+        <div class="${p >= 0 ? 'pos' : 'neg'}" style="font-weight:800;">${p >= 0 ? '+' : ''}₹${fmtNum(p)}</div>
+      </div>
+    `;
+  }).join('') : 'No closed trades yet.';
+
+  $('mpOpenBody').querySelectorAll('[data-mp-exit]').forEach((b) => {
+    b.onclick = () => {
+      const tr = paperTrades.find((t) => t.id === b.dataset.mpExit);
+      if (!tr) return;
+      const ltp = getPaperLtp(tr.symbol) ?? tr.entry;
+      tr.status = 'CLOSED';
+      tr.exitPrice = ltp;
+      tr.exitReason = 'Manual Exit';
+      tr.closedAt = Date.now();
+      tr.pnl = calcMobPnl(tr, ltp).pnl;
+      savePaperTrades();
+      renderPaperSection();
+    };
+  });
+
+  $('mpOpenBody').querySelectorAll('[data-mp-mod]').forEach((b) => {
+    b.onclick = () => {
+      const id = b.dataset.mpMod;
+      const tr = paperTrades.find((t) => t.id === id);
+      if (!tr) return;
+      const sl = Number(document.querySelector(`[data-mp-sl="${id}"]`)?.value || 0);
+      const tgt = Number(document.querySelector(`[data-mp-tgt="${id}"]`)?.value || 0);
+      tr.sl = sl > 0 ? sl : null;
+      tr.target = tgt > 0 ? tgt : null;
+      savePaperTrades();
+      renderPaperSection();
+    };
+  });
+}
 
 function syncSettingsInputs() {
   $('inpUrl').value = CFG.url;
@@ -66,9 +213,11 @@ function switchTab(tab) {
   });
   $('paneHome').classList.toggle('hidden', tab !== 'home');
   $('paneSignals').classList.toggle('hidden', tab !== 'signals');
+  $('panePaper').classList.toggle('hidden', tab !== 'paper');
   $('paneCrypto').classList.toggle('hidden', tab !== 'crypto');
   $('paneSettings').classList.toggle('hidden', tab !== 'settings');
   if (tab === 'crypto' && !cryptoState.rows.length) loadCrypto();
+  if (tab === 'paper') renderPaperSection();
 }
 
 function renderIndexBar() {
@@ -241,7 +390,7 @@ function renderDetailModal() {
       <div class="row-between">
         <strong>🪙 ${sym}</strong>
         <div style="display:flex;gap:6px;">
-          ${a?.tradePlan ? '<button class="btn" id="btnCopyPlan">📋 Copy</button>' : ''}
+          ${a?.tradePlan ? '<button class="btn" id="btnCopyPlan">📋 Copy</button><button class="btn blue" id="btnMobPaper">📝 Paper</button>' : ''}
           <button class="btn danger" id="btnCloseDetail">✕ Close</button>
         </div>
       </div>
@@ -278,6 +427,19 @@ function renderDetailModal() {
         try { await navigator.clipboard.writeText(txt); copyBtn.textContent = '✅ Copied'; } catch (_) {}
       };
     }
+    const cryptoPaperBtn = $('btnMobPaper');
+    if (cryptoPaperBtn && a?.tradePlan) {
+      cryptoPaperBtn.onclick = () => {
+        $('mpSym').value = sym;
+        $('mpSide').value = a.tradePlan.bias === 'BEARISH' ? 'SELL' : 'BUY';
+        $('mpQty').value = 1;
+        $('mpEntry').value = a.tradePlan.entry || tk?.price || '';
+        $('mpSl').value = a.tradePlan.sl || '';
+        $('mpTarget').value = a.tradePlan.target1 || '';
+        closeDetailModal();
+        switchTab('paper');
+      };
+    }
     return;
   }
 
@@ -296,6 +458,7 @@ function renderDetailModal() {
       <strong>📈 ${sym}</strong>
       <div style="display:flex;gap:6px;">
         ${activePat?.plan ? '<button class="btn" id="btnCopyPlan">📋 Copy</button>' : ''}
+        <button class="btn blue" id="btnMobPaper">📝 Paper</button>
         <button class="btn danger" id="btnCloseDetail">✕ Close</button>
       </div>
     </div>
@@ -339,6 +502,18 @@ function renderDetailModal() {
       const p = activePat.plan;
       const txt = `${sym} ${activePat.label} (${activePat.bias})\nEntry: ₹${fmtNum(p.entry)}\nSL: ₹${fmtNum(p.sl)}\nT1: ₹${fmtNum(p.target1)} (RR ${p.rr})\nT2: ₹${fmtNum(p.target2)}`;
       try { await navigator.clipboard.writeText(txt); copyBtn.textContent = '✅ Copied'; } catch (_) {}
+    };
+  }
+  const mobPaperBtn = $('btnMobPaper');
+  if (mobPaperBtn) {
+    mobPaperBtn.onclick = () => {
+      $('mpSym').value = sym;
+      $('mpSide').value = (activePat?.bias === 'BEARISH' || sn?.bias === 'BEARISH') ? 'SELL' : 'BUY';
+      $('mpEntry').value = activePat?.plan?.entry || ltp || '';
+      $('mpSl').value = activePat?.plan?.sl || '';
+      $('mpTarget').value = activePat?.plan?.target1 || '';
+      closeDetailModal();
+      switchTab('paper');
     };
   }
 }
@@ -565,6 +740,8 @@ async function triggerCloudManualScan(forceOptions = true) {
 function render(state) {
   if (!state) return;
   lastState = state;
+  evaluateMobPaperTrades();
+  renderPaperSection();
   const snaps = state.snapshots || {};
   const idxSym = selectedIndex;
   const idx = snaps[idxSym] || null;
@@ -823,6 +1000,41 @@ if (btnPushToken) {
     }
   };
 }
+
+$('btnMpFillLtp')?.addEventListener('click', () => {
+  const sym = ($('mpSym').value || '').trim().toUpperCase();
+  const ltp = getPaperLtp(sym);
+  if (ltp != null) $('mpEntry').value = ltp;
+});
+
+$('btnMpPlace')?.addEventListener('click', () => {
+  const symbol = ($('mpSym').value || '').trim().toUpperCase();
+  const side = $('mpSide').value || 'BUY';
+  const qty = Math.max(1, Number($('mpQty').value || 1));
+  const entry = Number($('mpEntry').value || getPaperLtp(symbol) || 0);
+  const sl = Number($('mpSl').value || 0);
+  const target = Number($('mpTarget').value || 0);
+  if (!symbol || !Number.isFinite(entry) || entry <= 0) return;
+  paperTrades.unshift({
+    id: `${symbol}-${Date.now()}`,
+    symbol,
+    side,
+    qty,
+    entry,
+    sl: sl > 0 ? sl : null,
+    target: target > 0 ? target : null,
+    status: 'OPEN',
+    openedAt: Date.now()
+  });
+  savePaperTrades();
+  renderPaperSection();
+});
+
+$('btnMpClearClosed')?.addEventListener('click', () => {
+  paperTrades = paperTrades.filter((t) => t.status === 'OPEN');
+  savePaperTrades();
+  renderPaperSection();
+});
 
 syncSettingsInputs();
 renderIndexBar();

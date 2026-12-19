@@ -125,6 +125,49 @@
     </section>
   </div>
 
+  <!-- TAB 2.5: PAPER TRADING & BACKTEST -->
+  <div id="panePaper" class="hidden">
+    <section class="card">
+      <div class="row-between"><strong>📝 Paper Trade &amp; Backtest</strong><span class="sub">Live LTP</span></div>
+      <div id="paperSummary" class="metrics-grid" style="margin-top:8px;"></div>
+    </section>
+
+    <section class="card">
+      <strong>➕ Manual Paper Entry</strong>
+      <div class="metrics-grid">
+        <label>Symbol<input id="mpSym" list="mpSymList" placeholder="RELIANCE / NIFTY"></label>
+        <label>Side
+          <select id="mpSide">
+            <option value="BUY">🟢 BUY (Long)</option>
+            <option value="SELL">🔴 SELL (Short)</option>
+          </select>
+        </label>
+        <label>Qty<input id="mpQty" type="number" min="1" value="50"></label>
+        <label>Entry<input id="mpEntry" type="number" step="0.05" placeholder="Live LTP"></label>
+        <label>Stop Loss<input id="mpSl" type="number" step="0.05" placeholder="Optional SL"></label>
+        <label>Target<input id="mpTarget" type="number" step="0.05" placeholder="Optional Target"></label>
+      </div>
+      <datalist id="mpSymList"></datalist>
+      <div class="row-between" style="margin-top:10px;gap:8px;">
+        <button id="btnMpFillLtp" class="btn">⟳ Use Live LTP</button>
+        <button id="btnMpPlace" class="btn blue" style="flex:1;">📝 Place Paper Trade</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row-between"><strong>⚡ Open Positions</strong><span id="mpOpenCount" class="sub">0</span></div>
+      <div id="mpOpenBody" class="sub" style="margin-top:6px;">No open positions.</div>
+    </section>
+
+    <section class="card">
+      <div class="row-between">
+        <strong>📜 Closed / Backtest Log</strong>
+        <button id="btnMpClearClosed" class="btn danger" style="padding:3px 8px;font-size:11px;">Clear</button>
+      </div>
+      <div id="mpClosedBody" class="sub" style="margin-top:6px;">No closed trades yet.</div>
+    </section>
+  </div>
+
   <!-- TAB 3: CRYPTO -->
   <div id="paneCrypto" class="hidden">
     <section class="card">
@@ -183,6 +226,7 @@
 <nav class="bottom-nav">
   <button class="nav-btn active" data-tab="home"><span class="nav-ico">🏠</span><span>Home</span></button>
   <button class="nav-btn" data-tab="signals"><span class="nav-ico">🔔</span><span id="navSigLbl">Signals</span></button>
+  <button class="nav-btn" data-tab="paper"><span class="nav-ico">📝</span><span id="navPaperLbl">Paper</span></button>
   <button class="nav-btn" data-tab="crypto"><span class="nav-ico">🪙</span><span>Crypto</span></button>
   <button class="nav-btn" data-tab="settings"><span class="nav-ico">⚙️</span><span>Settings</span></button>
 </nav>
