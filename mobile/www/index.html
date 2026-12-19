@@ -119,6 +119,8 @@
   <div id="paneSignals" class="hidden">
     <section class="card">
       <div class="row-between"><strong>🔔 Latest Signals (Tap for details)</strong><span id="sigCountLabel" class="sub">0</span></div>
+      <div id="sigSegBar" class="scr-bar" style="margin-top:8px;"></div>
+      <div id="sigPatternBar" class="scr-bar" style="margin-top:4px;"></div>
       <div id="alertsBody" class="sub" style="margin-top:6px;">No signals yet</div>
     </section>
   </div>
@@ -162,6 +164,14 @@
       </label>
       <label>Client ID / User ID / API Key<input id="inpBrokerKey" placeholder="Dhan Client ID / mStock API Key / Shoonya uid"></label>
       <label>Access Token / Session Token<input id="inpBrokerToken" placeholder="Paste Access Token / JWT / jKey"></label>
+      <div id="mobMstockGenBox" style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:10px;margin-top:10px;">
+        <div class="sub" style="font-weight:800;color:#1e40af;">⚡ Generate mStock Type A Token (Google Auth TOTP)</div>
+        <label>mStock Client ID / Username<input id="inpMobMstockUser" placeholder="e.g. MA123456"></label>
+        <label>Password<input id="inpMobMstockPass" type="password" placeholder="Trading password"></label>
+        <label>Google Auth TOTP / OTP<input id="inpMobMstockTotp" type="number" placeholder="6-digit code"></label>
+        <button id="btnMobGenMstock" class="btn blue" style="width:100%;margin-top:8px;">⚡ Generate &amp; Fill Token</button>
+        <div id="mobGenMsg" class="sub" style="margin-top:6px;"></div>
+      </div>
       <button id="btnPushToken" class="btn" style="width:100%;margin-top:10px;">☁️ Push Token to Cloud</button>
       <p id="pushMsg" class="sub" style="margin-top:6px;"></p>
     </section>

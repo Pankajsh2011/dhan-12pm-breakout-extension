@@ -36,6 +36,20 @@ let activeDetail = null;
 function syncSettingsInputs() {
   $('inpUrl').value = CFG.url;
   $('inpPass').value = CFG.pass;
+  if ($('inpBrokerKey') && !($('inpBrokerKey').value)) {
+    $('inpBrokerKey').value = localStorage.getItem('radarBrokerKey') || '';
+  }
+  if ($('inpMobMstockUser') && !($('inpMobMstockUser').value)) {
+    $('inpMobMstockUser').value = localStorage.getItem('radarMstockUser') || '';
+  }
+  updateMobGenBoxVisibility();
+}
+
+function updateMobGenBoxVisibility() {
+  const box = $('mobMstockGenBox');
+  if (!box) return;
+  const show = $('inpBroker')?.value === 'MSTOCK' && $('inpMstockType')?.value === 'TYPEA';
+  box.classList.toggle('hidden', !show);
 }
 
 function saveSettings() {
@@ -717,6 +731,61 @@ $('btnSave').onclick = async () => {
   switchTab('home');
   startPolling();
 };
+
+const btnMobGenMstock = $('btnMobGenMstock');
+if (btnMobGenMstock) {
+  btnMobGenMstock.onclick = async () => {
+    const apiKey = $('inpBrokerKey').value.trim();
+    const username = $('inpMobMstockUser').value.trim();
+    const password = $('inpMobMstockPass').value || '';
+    const totp = $('inpMobMstockTotp').value.trim();
+    if (!apiKey) { $('mobGenMsg').textContent = '❌ Enter mStock API Key above first.'; return; }
+    if (!username || !password) { $('mobGenMsg').textContent = '❌ Enter mStock Client ID and Password.'; return; }
+    if (!totp) { $('mobGenMsg').textContent = '❌ Enter 6-digit Google Auth TOTP / OTP.'; return; }
+    localStorage.setItem('radarBrokerKey', apiKey);
+    localStorage.setItem('radarMstockUser', username);
+    $('mobGenMsg').textContent = '⏳ Generating mStock Access Token...';
+    try {
+      const formHeaders = { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Mirae-Version': '1' };
+      const loginRes = await fetch('https://api.mstock.trade/openapi/typea/connect/login', {
+        method: 'POST',
+        headers: formHeaders,
+        body: new URLSearchParams({ username, password }).toString()
+      });
+      const loginJson = await loginRes.json().catch(() => ({}));
+      if (!loginRes.ok || loginJson.status === 'error' || loginJson.status === false) {
+        throw new Error(loginJson.message || loginJson.error || `Login Error (${loginRes.status})`);
+      }
+      const totpRes = await fetch('https://api.mstock.trade/openapi/typea/session/verifytotp', {
+        method: 'POST',
+        headers: formHeaders,
+        body: new URLSearchParams({ api_key: apiKey, totp }).toString()
+      });
+      const totpJson = await totpRes.json().catch(() => ({}));
+      let tok = totpJson?.data?.access_token || totpJson?.access_token;
+      if (!totpRes.ok || !tok) {
+        const reqTok = totpJson?.data?.request_token || totp;
+        const sessRes = await fetch('https://api.mstock.trade/openapi/typea/session/token', {
+          method: 'POST',
+          headers: formHeaders,
+          body: new URLSearchParams({ api_key: apiKey, request_token: reqTok, checksum: 'W' }).toString()
+        });
+        const sessJson = await sessRes.json().catch(() => ({}));
+        tok = sessJson?.data?.access_token || sessJson?.access_token;
+        if (!sessRes.ok || !tok) {
+          throw new Error(sessJson?.message || totpJson?.message || `Token Error (${sessRes.status})`);
+        }
+      }
+      $('inpBrokerToken').value = tok;
+      $('mobGenMsg').textContent = '✅ Token generated & filled! Tap "Push Token to Cloud" below.';
+    } catch (e) {
+      $('mobGenMsg').textContent = '❌ ' + e.message;
+    }
+  };
+}
+
+$('inpBroker')?.addEventListener('change', updateMobGenBoxVisibility);
+$('inpMstockType')?.addEventListener('change', updateMobGenBoxVisibility);
 
 const btnPushToken = $('btnPushToken');
 if (btnPushToken) {
