@@ -316,7 +316,7 @@ async function evaluatePaperTrades() {
   const now = Date.now();
   for (const tr of paperTrades) {
     if (tr.status !== 'OPEN') continue;
-    const ltp = getLivePaperLtp(tr.symbol);
+    const ltp = getLivePaperLtp(tr.symbol, tr);
     if (ltp == null) continue;
     const sl = Number(tr.sl || 0);
     const tgt = Number(tr.target || 0);
@@ -371,7 +371,10 @@ function renderPaperTab() {
     ...Object.values(radarState?.snapshots || {}).filter((s) => s.type === 'STOCK').map((s) => s.symbol),
     ...DEFAULT_MOMENTUM_STOCKS.map((s) => s.symbol)
   ])];
-  const symOptions = (seg === 'INDEX_OPT' || seg === 'INDEX_FUT') ? idxKeys : stockSyms;
+  const cryptoSyms = (cryptoState.rows || []).length
+    ? cryptoState.rows.map((c) => c.symbol)
+    : ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT', 'ADAUSDT', 'AVAXUSDT'];
+  const symOptions = seg === 'CRYPTO' ? cryptoSyms : ((seg === 'INDEX_OPT' || seg === 'INDEX_FUT') ? idxKeys : stockSyms);
   if (!symOptions.includes(paperDraft.symbol)) paperDraft.symbol = symOptions[0];
 
   const fno = radarState?.fnoByIndex?.[paperDraft.symbol] || radarState?.fno;
@@ -414,6 +417,7 @@ function renderPaperTab() {
             <option value="INDEX_OPT" ${seg === 'INDEX_OPT' ? 'selected' : ''}>🎯 Index Options (CE/PE)</option>
             <option value="INDEX_FUT" ${seg === 'INDEX_FUT' ? 'selected' : ''}>📊 Index Futures</option>
             <option value="STOCK_FUT" ${seg === 'STOCK_FUT' ? 'selected' : ''}>⚡ Stock Futures</option>
+            <option value="CRYPTO" ${seg === 'CRYPTO' ? 'selected' : ''}>🪙 Crypto (USDT)</option>
           </select>
         </div>
         <div class="field">
@@ -443,13 +447,13 @@ function renderPaperTab() {
           </select>
         </div>
         <div class="field">
-          <label>${seg === 'EQUITY' ? 'Qty (Shares)' : `Lots (1 Lot = ${lotSize} Qty)`}</label>
-          <input id="pLots" type="number" min="1" value="${lots}" />
+          <label>${seg === 'CRYPTO' ? 'Qty (Coins, e.g. 0.05)' : (seg === 'EQUITY' ? 'Qty (Shares)' : `Lots (1 Lot = ${lotSize} Qty)`)}</label>
+          <input id="pLots" type="number" step="${seg === 'CRYPTO' ? 'any' : '1'}" min="${seg === 'CRYPTO' ? '0.0001' : '1'}" value="${lots}" />
           <div class="sub">Total Qty: <b>${totalQty}</b></div>
         </div>
         <div class="field">
-          <label>Entry Price ${draftLtp ? `(Live ₹${formatNum(draftLtp)})` : ''}</label>
-          <input id="pEntry" type="number" step="0.05" value="${paperDraft.entry || draftLtp || ''}" placeholder="Live LTP" />
+          <label>Entry Price ${draftLtp ? `(Live ${seg === 'CRYPTO' ? fmtUsd(draftLtp) : '₹' + formatNum(draftLtp)})` : ''}</label>
+          <input id="pEntry" type="number" step="any" value="${paperDraft.entry || draftLtp || ''}" placeholder="Live LTP" />
         </div>
         <div class="field">
           <label>Stop Loss (SL)</label>
@@ -462,7 +466,7 @@ function renderPaperTab() {
       </div>
       <div class="row-between" style="margin-top:8px;gap:6px;">
         <button class="btn" id="btnPaperFillLtp">⟳ Use Live LTP</button>
-        <span class="sub">Req. Margin: <b>₹${formatNum(calcTradeMargin({ segment: seg, side: paperDraft.side || 'BUY', strike: activeStrike, qty: totalQty, entry: Number(paperDraft.entry || draftLtp || 0) }))}</b></span>
+        <span class="sub">Req. Margin: <b>${seg === 'CRYPTO' ? fmtUsd(Number(paperDraft.entry || draftLtp || 0) * totalQty) : '₹' + formatNum(calcTradeMargin({ segment: seg, side: paperDraft.side || 'BUY', strike: activeStrike, qty: totalQty, entry: Number(paperDraft.entry || draftLtp || 0) }))}</b></span>
         <button class="btn primary" id="btnPlacePaper">📝 Place ${fullDisplaySym} (${totalQty} Qty)</button>
       </div>
     </div>
@@ -472,6 +476,8 @@ function renderPaperTab() {
         <strong>⚡ Open Paper Positions (${open.length})</strong>
       </div>
       ${open.length ? open.map((tr) => {
+        const isCr = tr.segment === 'CRYPTO';
+        const pxFmt = (v) => isCr ? fmtUsd(v) : '₹' + formatNum(v);
         const ltp = getLivePaperLtp(tr.symbol, tr);
         const { pnl, pct } = ltp != null ? calcTradePnl(tr, ltp) : { pnl: 0, pct: 0 };
         return `
@@ -479,10 +485,10 @@ function renderPaperTab() {
             <div class="row-between">
               <div>
                 <strong>${tr.symbol}</strong> <span class="sig-badge ${tr.side === 'BUY' ? 'sig-BREAKOUT_HIGH' : 'sig-BREAKOUT_LOW'}">${tr.side} × ${tr.qty}${tr.lotSize > 1 ? ` (${tr.lots}L)` : ''}</span>
-                <div class="sub">${tr.segment || 'EQUITY'} • Entry ₹${formatNum(tr.entry)} • Live: <b>${ltp != null ? '₹' + formatNum(ltp) : '—'}</b></div>
+                <div class="sub">${tr.segment || 'EQUITY'} • Entry ${pxFmt(tr.entry)} • Live: <b>${ltp != null ? pxFmt(ltp) : '—'}</b></div>
               </div>
               <div style="text-align:right;">
-                <div class="${pnl >= 0 ? 'pos' : 'neg'}" style="font-weight:800;font-size:13px;">${pnl >= 0 ? '+' : ''}₹${formatNum(pnl)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)</div>
+                <div class="${pnl >= 0 ? 'pos' : 'neg'}" style="font-weight:800;font-size:13px;">${pnl >= 0 ? '+' : ''}${pxFmt(pnl)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)</div>
                 <button class="btn danger" data-exit-paper="${tr.id}" style="padding:2px 8px;font-size:10px;margin-top:4px;">✕ Exit @ LTP</button>
               </div>
             </div>
@@ -502,14 +508,16 @@ function renderPaperTab() {
         ${closed.length ? '<button class="btn danger" id="btnClearPaper" style="padding:3px 8px;font-size:10px;">Clear Closed</button>' : ''}
       </div>
       ${closed.length ? [...closed].reverse().slice(0, 40).map((tr) => {
+        const isCr = tr.segment === 'CRYPTO';
+        const pxFmt = (v) => isCr ? fmtUsd(v) : '₹' + formatNum(v);
         const p = Number(tr.pnl ?? calcTradePnl(tr, tr.exitPrice).pnl);
         return `
           <div class="row-between" style="border-bottom:1px solid var(--border);padding:6px 0;">
             <div>
               <strong>${tr.symbol}</strong> <span class="sub">${tr.side} × ${tr.qty} • ${tr.exitReason || 'Closed'}</span>
-              <div class="sub">Entry ₹${formatNum(tr.entry)} → Exit ₹${formatNum(tr.exitPrice)}</div>
+              <div class="sub">Entry ${pxFmt(tr.entry)} → Exit ${pxFmt(tr.exitPrice)}</div>
             </div>
-            <div class="${p >= 0 ? 'pos' : 'neg'}" style="font-weight:800;">${p >= 0 ? '+' : ''}₹${formatNum(p)}</div>
+            <div class="${p >= 0 ? 'pos' : 'neg'}" style="font-weight:800;">${p >= 0 ? '+' : ''}${pxFmt(p)}</div>
           </div>
         `;
       }).join('') : '<div class="sub">No closed paper trades yet.</div>'}
@@ -1526,9 +1534,11 @@ function bindEvents() {
 
   // --- Crypto tab bindings + 20s live polling while tab is open ---
   if (cryptoTimer) { clearInterval(cryptoTimer); cryptoTimer = null; }
-  if (activeTab === 'crypto') {
+  if (activeTab === 'crypto' || (activeTab === 'paper' && (paperDraft.segment === 'CRYPTO' || paperTrades.some((t) => t.status === 'OPEN' && t.segment === 'CRYPTO')))) {
     if (!cryptoState.rows.length && !cryptoState.loading) loadCrypto(true);
-    cryptoTimer = setInterval(() => loadCrypto(false), 20000);
+    cryptoTimer = setInterval(async () => { await loadCrypto(false); await evaluatePaperTrades(); }, 10000);
+  }
+  if (activeTab === 'crypto') {
     const cs = document.getElementById('cryptoSearch');
     if (cs) cs.oninput = (e) => {
       cryptoState.search = e.target.value; render();
@@ -1629,7 +1639,7 @@ function bindEvents() {
       } else if (detail && detail.type === 'crypto') {
         const a = detail.tfs[detail.activeTf || '1h'];
         paperDraft = {
-          segment: 'EQUITY',
+          segment: 'CRYPTO',
           symbol: detail.sym,
           optSide: 'CE',
           optStrike: '',
@@ -1719,7 +1729,9 @@ function bindEvents() {
       const strike = Number(document.getElementById('pOptStrike')?.value || 0);
       const optSide = document.getElementById('pOptSide')?.value || 'CE';
       const side = document.getElementById('pSide')?.value || 'BUY';
-      const lots = Math.max(1, Number(document.getElementById('pLots')?.value || 1));
+      const lots = segment === 'CRYPTO'
+        ? Math.max(0.0001, Number(document.getElementById('pLots')?.value || 1))
+        : Math.max(1, Number(document.getElementById('pLots')?.value || 1));
       const lotSize = getPaperLotSize(segment, baseSymbol);
       const qty = lots * lotSize;
       const symbol = segment === 'INDEX_OPT'

@@ -142,14 +142,16 @@ function evaluateMobPaperTrades() {
 function updateMobTicketUi() {
   const seg = $('mpSegment')?.value || 'EQUITY';
   const isOpt = seg === 'INDEX_OPT';
+  const isCr = seg === 'CRYPTO';
   $('mpStrikeWrap')?.classList.toggle('hidden', !isOpt);
   $('mpOptSideWrap')?.classList.toggle('hidden', !isOpt);
-  const baseSym = ($('mpSym')?.value || (seg === 'INDEX_OPT' || seg === 'INDEX_FUT' ? 'NIFTY' : 'RELIANCE')).trim().toUpperCase();
+  const baseSym = ($('mpSym')?.value || (isCr ? 'BTCUSDT' : (seg === 'INDEX_OPT' || seg === 'INDEX_FUT' ? 'NIFTY' : 'RELIANCE'))).trim().toUpperCase();
   if ($('mpSym') && !$('mpSym').value) $('mpSym').value = baseSym;
+  if (isCr && !cryptoState.rows.length) loadCrypto();
   const lotSize = getMobLotSize(seg, baseSym);
-  const lots = Math.max(1, Number($('mpLots')?.value || 1));
+  const lots = isCr ? Math.max(0.0001, Number($('mpLots')?.value || 1)) : Math.max(1, Number($('mpLots')?.value || 1));
   const totalQty = lots * lotSize;
-  if ($('mpLotLbl')) $('mpLotLbl').textContent = seg === 'EQUITY' ? 'Qty (Shares)' : `Lots (1L=${lotSize})`;
+  if ($('mpLotLbl')) $('mpLotLbl').textContent = isCr ? 'Qty (Coins)' : (seg === 'EQUITY' ? 'Qty (Shares)' : `Lots (1L=${lotSize})`);
   const reqMargin = calcMobMargin({
     segment: seg,
     side: $('mpSide')?.value || 'BUY',
@@ -157,7 +159,9 @@ function updateMobTicketUi() {
     qty: totalQty,
     entry: Number($('mpEntry')?.value || 0)
   });
-  if ($('mpLotInfo')) $('mpLotInfo').textContent = `Total Qty: ${totalQty} • Lot: ${lotSize} • Req Margin: ₹${fmtNum(reqMargin)}`;
+  if ($('mpLotInfo')) $('mpLotInfo').textContent = isCr
+    ? `Total Qty: ${totalQty} • Est. Value: ${fmtUsd(reqMargin)}`
+    : `Total Qty: ${totalQty} • Lot: ${lotSize} • Req Margin: ₹${fmtNum(reqMargin)}`;
 
   const fno = lastState?.fnoByIndex?.[baseSym] || lastState?.fno;
   const strikes = (fno?.strikes || []).map((r) => r.strike);
@@ -199,11 +203,17 @@ function renderPaperSection() {
     <div class="metric"><div class="label">Win Rate · PF</div><div class="val">${wr}% · ${pf}</div></div>
   `;
 
-  const syms = [...new Set([...INDEX_ORDER, ...Object.values(lastState?.snapshots || {}).filter((s) => s.type === 'STOCK').map((s) => s.symbol)])];
+  const segNow = $('mpSegment')?.value || 'EQUITY';
+  const crSyms = (cryptoState.rows || []).length ? cryptoState.rows.map((c) => c.symbol) : ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT'];
+  const syms = segNow === 'CRYPTO'
+    ? crSyms
+    : [...new Set([...INDEX_ORDER, ...Object.values(lastState?.snapshots || {}).filter((s) => s.type === 'STOCK').map((s) => s.symbol)])];
   if ($('mpSymList')) $('mpSymList').innerHTML = syms.map((s) => `<option value="${s}"></option>`).join('');
   updateMobTicketUi();
 
   $('mpOpenBody').innerHTML = open.length ? open.map((tr) => {
+    const isCr = tr.segment === 'CRYPTO';
+    const pxFmt = (v) => isCr ? fmtUsd(v) : '₹' + fmtNum(v);
     const ltp = getPaperLtp(tr.symbol, tr);
     const { pnl, pct } = ltp != null ? calcMobPnl(tr, ltp) : { pnl: 0, pct: 0 };
     return `
@@ -211,10 +221,10 @@ function renderPaperSection() {
         <div class="row-between">
           <div>
             <b>${tr.symbol}</b> <span class="sig-badge ${tr.side === 'BUY' ? 'sig-BREAKOUT_HIGH' : 'sig-BREAKOUT_LOW'}">${tr.side} × ${tr.qty}${tr.lotSize > 1 ? ` (${tr.lots}L)` : ''}</span>
-            <div class="sub">${tr.segment || 'EQUITY'} · Entry ₹${fmtNum(tr.entry)} · Live <b>${ltp != null ? '₹' + fmtNum(ltp) : '—'}</b></div>
+            <div class="sub">${tr.segment || 'EQUITY'} · Entry ${pxFmt(tr.entry)} · Live <b>${ltp != null ? pxFmt(ltp) : '—'}</b></div>
           </div>
           <div style="text-align:right;">
-            <div class="${pnl >= 0 ? 'pos' : 'neg'}" style="font-weight:800;">${pnl >= 0 ? '+' : ''}₹${fmtNum(pnl)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)</div>
+            <div class="${pnl >= 0 ? 'pos' : 'neg'}" style="font-weight:800;">${pnl >= 0 ? '+' : ''}${pxFmt(pnl)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)</div>
             <button class="btn danger" data-mp-exit="${tr.id}" style="padding:3px 8px;font-size:11px;margin-top:4px;">✕ Exit @ LTP</button>
           </div>
         </div>
@@ -228,11 +238,13 @@ function renderPaperSection() {
   }).join('') : 'No open positions.';
 
   $('mpClosedBody').innerHTML = closed.length ? [...closed].reverse().slice(0, 40).map((tr) => {
+    const isCr = tr.segment === 'CRYPTO';
+    const pxFmt = (v) => isCr ? fmtUsd(v) : '₹' + fmtNum(v);
     const p = Number(tr.pnl ?? calcMobPnl(tr, tr.exitPrice).pnl);
     return `
       <div class="row-between" style="border-bottom:1px solid var(--line);padding:6px 0;">
-        <div><b>${tr.symbol}</b> <span class="sub">${tr.side} × ${tr.qty} · ${tr.exitReason || 'Closed'}</span><div class="sub">₹${fmtNum(tr.entry)} → ₹${fmtNum(tr.exitPrice)}</div></div>
-        <div class="${p >= 0 ? 'pos' : 'neg'}" style="font-weight:800;">${p >= 0 ? '+' : ''}₹${fmtNum(p)}</div>
+        <div><b>${tr.symbol}</b> <span class="sub">${tr.side} × ${tr.qty} · ${tr.exitReason || 'Closed'}</span><div class="sub">${pxFmt(tr.entry)} → ${pxFmt(tr.exitPrice)}</div></div>
+        <div class="${p >= 0 ? 'pos' : 'neg'}" style="font-weight:800;">${p >= 0 ? '+' : ''}${pxFmt(p)}</div>
       </div>
     `;
   }).join('') : 'No closed trades yet.';
@@ -517,9 +529,10 @@ function renderDetailModal() {
     const cryptoPaperBtn = $('btnMobPaper');
     if (cryptoPaperBtn && a?.tradePlan) {
       cryptoPaperBtn.onclick = () => {
+        $('mpSegment').value = 'CRYPTO';
         $('mpSym').value = sym;
         $('mpSide').value = a.tradePlan.bias === 'BEARISH' ? 'SELL' : 'BUY';
-        $('mpQty').value = 1;
+        $('mpLots').value = 1;
         $('mpEntry').value = a.tradePlan.entry || tk?.price || '';
         $('mpSl').value = a.tradePlan.sl || '';
         $('mpTarget').value = a.tradePlan.target1 || '';
@@ -785,6 +798,8 @@ async function loadCrypto() {
   } finally {
     cryptoState.loading = false;
     renderCrypto();
+    evaluateMobPaperTrades();
+    if (activeTab === 'paper') renderPaperSection();
     if (actionSegment === 'CRYPTO' && lastState) {
       renderStockAction(Object.values(lastState.snapshots || {}).filter((s) => s.type === 'STOCK'), lastState.fno);
     }
@@ -916,7 +931,12 @@ async function refresh() {
 
 function startPolling() {
   if (pollTimer) clearInterval(pollTimer);
-  pollTimer = setInterval(() => { refresh(); }, 5000);
+  pollTimer = setInterval(() => {
+    refresh();
+    if (activeTab === 'paper' && paperTrades.some((t) => t.status === 'OPEN' && t.segment === 'CRYPTO')) {
+      loadCrypto();
+    }
+  }, 5000);
 }
 
 document.querySelectorAll('.nav-btn').forEach((b) => {
@@ -1092,11 +1112,15 @@ if (btnPushToken) {
 
 $('mpSegment')?.addEventListener('change', () => {
   const seg = $('mpSegment').value;
-  if ((seg === 'INDEX_OPT' || seg === 'INDEX_FUT') && !INDEX_ORDER.includes($('mpSym').value.trim().toUpperCase())) {
+  if (seg === 'CRYPTO') {
+    $('mpSym').value = 'BTCUSDT';
+  } else if ((seg === 'INDEX_OPT' || seg === 'INDEX_FUT') && !INDEX_ORDER.includes($('mpSym').value.trim().toUpperCase())) {
     $('mpSym').value = selectedIndex;
+  } else if (seg === 'EQUITY' || seg === 'STOCK_FUT') {
+    $('mpSym').value = 'RELIANCE';
   }
   $('mpEntry').value = '';
-  updateMobTicketUi();
+  renderPaperSection();
 });
 $('mpSym')?.addEventListener('change', () => { $('mpEntry').value = ''; updateMobTicketUi(); });
 $('mpStrike')?.addEventListener('change', () => { $('mpEntry').value = ''; updateMobTicketUi(); });
@@ -1127,7 +1151,9 @@ $('btnMpPlace')?.addEventListener('click', () => {
   const strike = Number($('mpStrike')?.value || 0);
   const optSide = $('mpOptSide')?.value || 'CE';
   const side = $('mpSide').value || 'BUY';
-  const lots = Math.max(1, Number($('mpLots').value || 1));
+  const lots = segment === 'CRYPTO'
+    ? Math.max(0.0001, Number($('mpLots').value || 1))
+    : Math.max(1, Number($('mpLots').value || 1));
   const lotSize = getMobLotSize(segment, baseSymbol);
   const qty = lots * lotSize;
   const symbol = segment === 'INDEX_OPT'
