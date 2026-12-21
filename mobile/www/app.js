@@ -5,6 +5,18 @@ const fmt = (n) => new Intl.NumberFormat('en-IN').format(Math.round(Number(n) ||
 const fmtNum = (n) => Number.isFinite(Number(n))
   ? Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   : '—';
+const fmtIstTime = (ts) => {
+  if (!ts) return '—';
+  return new Date(ts).toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  }) + ' IST';
+};
 const fmtUsd = (n) => {
   if (!Number.isFinite(Number(n))) return '—';
   const v = Number(n);
@@ -543,7 +555,7 @@ function renderDetailModal() {
         ${chg >= 0 ? '+' : ''}${Number(chg).toFixed(2)}% <span class="sub">· ${sigLabel}</span>
       </div>
     </div>
-    ${alertObj?.detail ? `<div class="plan-box" style="margin-top:10px;"><strong>📝 Signal Description</strong><div class="sub" style="margin-top:4px;color:var(--text);">${alertObj.detail}</div></div>` : ''}
+    ${alertObj?.detail || alertObj?.timestamp ? `<div class="plan-box" style="margin-top:10px;"><strong>📝 Signal Description</strong>${alertObj?.timestamp ? `<div class="sub" style="margin-top:2px;">⏰ Signal Time: <b>${fmtIstTime(alertObj.timestamp)}</b></div>` : ''}${alertObj?.detail ? `<div class="sub" style="margin-top:4px;color:var(--text);">${alertObj.detail}</div>` : ''}</div>` : ''}
     <div class="metrics-grid">
       <div class="metric"><div class="label">12PM High</div><div class="val pos">₹${fmtNum(high12)}</div></div>
       <div class="metric"><div class="label">12PM Low</div><div class="val neg">₹${fmtNum(low12)}</div></div>
@@ -880,7 +892,7 @@ function render(state) {
     (sigPattern === 'ALL' || a.signal === sigPattern));
   $('sigCountLabel').textContent = `${filteredAlerts.length}/${alerts.length}`;
   $('alertsBody').innerHTML = filteredAlerts.length ? filteredAlerts.slice(0, 40).map((a, i) =>
-    `<div class="alert-item ${a.bias || ''}" data-alert-idx="${alerts.indexOf(a)}"><b>${a.symbol}</b> <span class="sig-badge sig-${a.signal}">${a.signalLabel || a.signal}</span> <span class="sub">· ${a.type || ''}</span>${a.indexAlignedSignal ? ' <span class="pill ok">🎯 Index Aligned</span>' : ''}<div class="detail">LTP: ₹${fmtNum(a.ltp)} • ${a.detail || ''} • ${a.changePct >= 0 ? '+' : ''}${Number(a.changePct || 0).toFixed(2)}% • ${a.timestamp ? new Date(a.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : ''}</div></div>`).join('')
+    `<div class="alert-item ${a.bias || ''}" data-alert-idx="${alerts.indexOf(a)}"><div class="row-between"><div><b>${a.symbol}</b> <span class="sig-badge sig-${a.signal}">${a.signalLabel || a.signal}</span></div><span class="sub">⏰ ${fmtIstTime(a.timestamp)}</span></div>${a.indexAlignedSignal ? '<span class="pill ok">🎯 Index Aligned</span> ' : ''}<div class="detail">LTP: ₹${fmtNum(a.ltp)} • ${a.detail || ''} • ${a.changePct >= 0 ? '+' : ''}${Number(a.changePct || 0).toFixed(2)}%</div></div>`).join('')
     : (alerts.length ? 'Is filter par koi signal nahi — dusra pattern/segment chuno.' : 'No signals yet');
 
   document.querySelectorAll('[data-open-sym]').forEach((el) => {

@@ -1098,7 +1098,7 @@ function render() {
                     LTP: ₹${formatNum(a.ltp)} • ${a.detail ? a.detail : `12PM H: ${formatNum(a.high12)} / L: ${formatNum(a.low12)}`} • ${a.changePct >= 0 ? '+' : ''}${Number(a.changePct || 0).toFixed(2)}%
                   </div>
                 </div>
-                <div class="sub">${new Date(a.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</div>
+                <div class="sub">⏰ ${new Date(a.timestamp).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })} IST</div>
               </div>
             `).join('') || '<div class="sub" style="text-align:center;padding:24px;">No alerts triggered yet today.</div>'}
           </div>
