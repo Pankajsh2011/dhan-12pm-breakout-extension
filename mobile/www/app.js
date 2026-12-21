@@ -557,7 +557,7 @@ function renderDetailModal() {
           ${pats.map((p, i) => `<button class="pat-chip ${p.bias || ''} ${i === sel ? 'active' : ''}" data-pat-idx="${i}">${p.label}</button>`).join('')}
         </div>
         ${activePat?.detail ? `<div class="sub" style="margin-top:6px;">${activePat.detail}</div>` : ''}
-        ${activePat ? `<div style="margin-top:8px;"><strong>🎯 Trade Plan — ${activePat.label}</strong></div>${renderPlanHtml(activePat.plan)}` : ''}
+        ${activePat ? `<div style="margin-top:8px;"><strong>🎯 Trade Plan — ${activePat.label}</strong>${activePat.candleTime ? ` <span class="sub">⏰ ${activePat.candleTime}</span>` : ''}</div>${renderPlanHtml(activePat.plan)}` : ''}
       </div>
     ` : '<div class="sub" style="margin-top:10px;">Is instrument par abhi koi pattern detect nahi hua.</div>'}
   `;

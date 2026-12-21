@@ -780,7 +780,7 @@ function renderDetailModal() {
         body += `<div style="margin-top:10px;"><strong>Patterns — chip par click karke plan dekho:</strong><div style="margin-top:4px;">` +
           sn.patterns.map((pp, i) => `<button class="pat-chip ${pp.bias} ${i === sel ? 'active' : ''}" data-pat-idx="${i}" style="${i === sel ? 'outline:2px solid currentColor;' : ''}" title="${pp.detail || ''}">${pp.label}</button>`).join('') + '</div></div>';
         const withPlan = sn.patterns[sel] && sn.patterns[sel].plan ? sn.patterns[sel] : sn.patterns.find(pp => pp.plan);
-        if (withPlan) body += `<div style="margin-top:8px;"><strong>🎯 Trade Plan — ${withPlan.label} (${withPlan.bias})</strong></div>` + planBox(withPlan.plan, (x) => '₹' + formatNum(x));
+        if (withPlan) body += `<div style="margin-top:8px;"><strong>🎯 Trade Plan — ${withPlan.label} (${withPlan.bias})</strong>${withPlan.candleTime ? ` <span class="sub">⏰ ${withPlan.candleTime}</span>` : ''}</div>` + planBox(withPlan.plan, (x) => '₹' + formatNum(x));
         else body += '<div class="sub" style="margin-top:6px;">In patterns ke paas abhi trade plan nahi hai.</div>';
       } else body += '<div class="sub" style="margin-top:8px;">Is stock par abhi koi pattern detect nahi hua (Patterns scan ke baad dikhega).</div>';
       body += '</div>';

@@ -129,7 +129,7 @@ async function runCloudScan(forcePatterns = false) {
             state.ranges12Pm[key] = range;
           }
           if (intra.candles?.length >= 12) {
-            const pats = detectAllPatterns(intra.candles);
+            const pats = detectAllPatterns(intra.candles, ltp);
             state.patternsBySymbol[key] = pats;
             for (const p of pats) {
               const pKey = `${key}-PAT-${p.code}`;
@@ -183,7 +183,12 @@ async function runCloudScan(forcePatterns = false) {
         prevState: state.detectorStates[key],
         config
       });
-      result.patterns = state.patternsBySymbol[key] || [];
+      result.patterns = (state.patternsBySymbol[key] || []).filter((p) => {
+        if (!p?.plan?.sl || !Number.isFinite(ltp)) return true;
+        if (p.bias === 'BULLISH' && ltp <= p.plan.sl) return false;
+        if (p.bias === 'BEARISH' && ltp >= p.plan.sl) return false;
+        return true;
+      });
       state.detectorStates[key] = result.nextState;
       state.snapshots[key] = result;
       if (result.newAlert) newAlerts.push(result.newAlert);
@@ -229,7 +234,12 @@ async function runCloudScan(forcePatterns = false) {
       result.indexAlignedSignal =
         (indexBias === 'BULLISH' && result.bias === 'BULLISH') ||
         (indexBias === 'BEARISH' && result.bias === 'BEARISH');
-      result.patterns = state.patternsBySymbol[key] || [];
+      result.patterns = (state.patternsBySymbol[key] || []).filter((p) => {
+        if (!p?.plan?.sl || !Number.isFinite(ltp)) return true;
+        if (p.bias === 'BULLISH' && ltp <= p.plan.sl) return false;
+        if (p.bias === 'BEARISH' && ltp >= p.plan.sl) return false;
+        return true;
+      });
       state.detectorStates[key] = result.nextState;
       state.snapshots[key] = result;
       stockRows.push({ st, result, ltp });
@@ -272,7 +282,7 @@ async function runCloudScan(forcePatterns = false) {
                 result.signalLabel = 'Touch Low & Reverse ↑';
                 result.bias = 'BULLISH';
               }
-              const pats = detectAllPatterns(intra.candles);
+              const pats = detectAllPatterns(intra.candles, ltp);
               state.patternsBySymbol[st.symbol] = pats;
               result.patterns = pats;
               for (const p of pats) {

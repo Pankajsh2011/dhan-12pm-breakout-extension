@@ -94,7 +94,7 @@ export function evaluateTradeExit(trade, px) {
   return { action: 'HOLD' };
 }
 
-export function detectAllPatterns(candles) {
+export function detectAllPatterns(candles, liveLtp = null) {
   if (!Array.isArray(candles) || candles.length < 12) return [];
 
   const detected = [];
@@ -103,7 +103,19 @@ export function detectAllPatterns(candles) {
   const prev = candles[n - 2];
   const prev2 = candles[n - 3];
 
-  const formatCandleIst = (ts) => {
+  const istDateOf = (ts) => {
+    if (!Number.isFinite(Number(ts)) || Number(ts) <= 0) return '';
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Number(ts) * 1000));
+  };
+  const todayIst = istDateOf(Date.now() / 1000);
+  const lastIst = istDateOf(last.timestamp);
+  // Engulfing uses the latest CLOSED candle (prev vs prev2) so live forming candles never flip Bullish <-> Bearish
+  const engC2 = n >= 13 ? prev : last;
+  const engC1 = n >= 13 ? prev2 : prev;
+  const engIsToday = !lastIst || istDateOf(engC2.timestamp) === lastIst;
+  const engTime = formatCandleIstSafe(engC2.timestamp);
+
+  function formatCandleIstSafe(ts) {
     if (!Number.isFinite(Number(ts)) || Number(ts) <= 0) return 'Live IST';
     return new Intl.DateTimeFormat('en-IN', {
       timeZone: 'Asia/Kolkata',
@@ -113,12 +125,14 @@ export function detectAllPatterns(candles) {
       minute: '2-digit',
       hour12: false
     }).format(new Date(Number(ts) * 1000)) + ' IST';
-  };
-  const candleTime = formatCandleIst(last.timestamp);
+  }
 
-  const add = (code, label, bias, category, detail) => {
+  const candleTime = formatCandleIstSafe(last.timestamp);
+
+  const add = (code, label, bias, category, detail, customTime = null, planCandles = null) => {
     if (!detected.some((d) => d.code === code)) {
-      const plan = bias === 'BULLISH' || bias === 'BEARISH' ? buildTradePlan(candles, bias) : null;
+      const cTime = customTime || candleTime;
+      const plan = bias === 'BULLISH' || bias === 'BEARISH' ? buildTradePlan(planCandles || candles, bias) : null;
       const planText = plan
         ? ` | 🎯 Entry ₹${plan.entry} | SL ₹${plan.sl} | T1 ₹${plan.target1} | T2 ₹${plan.target2} (RR 1:${plan.rr})`
         : '';
@@ -127,39 +141,46 @@ export function detectAllPatterns(candles) {
         label,
         bias,
         category,
-        candleTime,
-        detail: `⏰ ${candleTime} • ${detail}${planText}`,
-        price: last.close,
+        candleTime: cTime,
+        detail: `⏰ ${cTime} • ${detail}${planText}`,
+        price: (planCandles ? planCandles[planCandles.length - 1].close : last.close),
         ...(plan ? { plan } : {})
       });
     }
   };
 
-  // 1. Perfect 80% to 120% Bullish & Bearish Engulfing
-  const prevBody = Math.abs(prev.close - prev.open);
-  const lastBody = Math.abs(last.close - last.open);
+  // 1. Perfect 80% to 120% Bullish & Bearish Engulfing (on latest CLOSED candle so it never flips)
+  const prevBody = Math.abs(engC1.close - engC1.open);
+  const lastBody = Math.abs(engC2.close - engC2.open);
+  const lastRange = Math.max(0.0001, engC2.high - engC2.low);
   const engulfRatio = prevBody > 0 ? lastBody / prevBody : 0;
+  const strongBody = lastBody / lastRange >= 0.45;
+  const engCandles = n >= 13 ? candles.slice(0, n - 1) : candles;
   if (
+    engIsToday &&
     prevBody > 0 &&
-    prev.close < prev.open &&
-    last.close > last.open &&
-    last.open <= prev.close * 1.001 &&
-    last.close >= prev.open - prevBody * 0.20 &&
+    strongBody &&
+    engC1.close < engC1.open &&
+    engC2.close > engC2.open &&
+    engC2.open <= engC1.close * 1.001 &&
+    engC2.close >= engC1.open &&
     engulfRatio >= 0.80 &&
     engulfRatio <= 1.20
   ) {
-    add('BULLISH_ENGULFING', 'Perfect Bullish Engulfing (80–120%)', 'BULLISH', 'Candlestick', `Green candle engulfed ${(engulfRatio * 100).toFixed(0)}% of prior red candle`);
+    add('BULLISH_ENGULFING', 'Perfect Bullish Engulfing (80–120%)', 'BULLISH', 'Candlestick', `Closed green candle engulfed ${(engulfRatio * 100).toFixed(0)}% of prior red candle`, engTime, engCandles);
   }
   if (
+    engIsToday &&
     prevBody > 0 &&
-    prev.close > prev.open &&
-    last.close < last.open &&
-    last.open >= prev.close * 0.999 &&
-    last.close <= prev.open + prevBody * 0.20 &&
+    strongBody &&
+    engC1.close > engC1.open &&
+    engC2.close < engC2.open &&
+    engC2.open >= engC1.close * 0.999 &&
+    engC2.close <= engC1.open &&
     engulfRatio >= 0.80 &&
     engulfRatio <= 1.20
   ) {
-    add('BEARISH_ENGULFING', 'Perfect Bearish Engulfing (80–120%)', 'BEARISH', 'Candlestick', `Red candle engulfed ${(engulfRatio * 100).toFixed(0)}% of prior green candle`);
+    add('BEARISH_ENGULFING', 'Perfect Bearish Engulfing (80–120%)', 'BEARISH', 'Candlestick', `Closed red candle engulfed ${(engulfRatio * 100).toFixed(0)}% of prior green candle`, engTime, engCandles);
   }
 
   // 2. Fair Value Gap (Gap / Imbalance)
@@ -785,13 +806,21 @@ export function detectAllPatterns(candles) {
       add('FRESH_DEMAND_BUY', 'Fresh Demand — Buy Setup ↑', 'BULLISH', 'SMC Checklist', 'Momentum shift + retrace into fresh demand OB + bullish rejection (buy on confirmation)');
     }
   }
-  // Only keep OTE Zone Entry + Perfect (80-120%) Bullish/Bearish Engulfing enabled;
-  // all other patterns remain in code above but are disabled here.
+  // Only keep OTE Zone Entry + Perfect (80-120%) Bullish/Bearish Engulfing enabled,
+  // and filter out setups whose Stop Loss has already been broken by live LTP.
   const ENABLED_PATTERNS = new Set([
     'BULLISH_ENGULFING',
     'BEARISH_ENGULFING',
     'OTE_ENTRY_BULL',
     'OTE_ENTRY_BEAR'
   ]);
-  return detected.filter((d) => ENABLED_PATTERNS.has(d.code));
+  const ltp = Number(liveLtp);
+  return detected.filter((d) => {
+    if (!ENABLED_PATTERNS.has(d.code)) return false;
+    if (Number.isFinite(ltp) && ltp > 0 && d.plan?.sl) {
+      if (d.bias === 'BULLISH' && ltp <= d.plan.sl) return false;
+      if (d.bias === 'BEARISH' && ltp >= d.plan.sl) return false;
+    }
+    return true;
+  });
 }

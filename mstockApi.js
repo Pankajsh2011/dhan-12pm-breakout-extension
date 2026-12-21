@@ -323,23 +323,26 @@ export async function fetchMstockIntradayCandles({
   let low12 = Infinity;
   let candleCount12 = 0;
 
+  const parseMstockTs = (rawTs) => {
+    if (typeof rawTs === 'number') return rawTs > 1e12 ? Math.floor(rawTs / 1000) : rawTs;
+    const s = String(rawTs || '').trim();
+    if (!s) return NaN;
+    const hasTz = /([zZ]|[+-]\d{2}:?\d{2})$/.test(s);
+    const iso = hasTz ? s : s.replace(' ', 'T') + '+05:30';
+    return Math.floor(new Date(iso).getTime() / 1000);
+  };
+
   for (const row of rawCandles) {
     let ts, open, high, low, close, volume;
     if (Array.isArray(row)) {
-      const rawTs = row[0];
-      ts = typeof rawTs === 'number'
-        ? (rawTs > 1e12 ? Math.floor(rawTs / 1000) : rawTs)
-        : Math.floor(new Date(rawTs).getTime() / 1000);
+      ts = parseMstockTs(row[0]);
       open = Number(row[1]);
       high = Number(row[2]);
       low = Number(row[3]);
       close = Number(row[4]);
       volume = Number(row[5] || 0);
     } else if (row && typeof row === 'object') {
-      const rawTs = row.timestamp ?? row.time ?? row.date;
-      ts = typeof rawTs === 'number'
-        ? (rawTs > 1e12 ? Math.floor(rawTs / 1000) : rawTs)
-        : Math.floor(new Date(rawTs).getTime() / 1000);
+      ts = parseMstockTs(row.timestamp ?? row.time ?? row.date);
       open = Number(row.open);
       high = Number(row.high);
       low = Number(row.low);
