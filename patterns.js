@@ -166,47 +166,59 @@ export function detectAllPatterns(candles, liveLtp = null) {
     }
   };
 
-  // 1. Perfect 80% to 120% Bullish & Bearish Engulfing (on latest CLOSED candle so it never flips)
-  const prevBody = Math.abs(engC1.close - engC1.open);
-  const lastBody = Math.abs(engC2.close - engC2.open);
-  const lastRange = Math.max(0.0001, engC2.high - engC2.low);
-  const engulfRatio = prevBody > 0 ? lastBody / prevBody : 0;
-  const strongBody = lastBody / lastRange >= 0.45;
+  // 1. Perfect Bullish & Bearish Engulfing (on latest 2 CLOSED candles so live candle never flips, 100%+ engulfing)
   const engCandles = n >= 13 ? candles.slice(0, n - 1) : candles;
   const engSwingWin = engCandles.slice(Math.max(0, engCandles.length - 20));
   const engPrevHigh = engSwingWin.length ? Math.max(...engSwingWin.map((c) => c.high)) : engC2.high;
   const engPrevLow = engSwingWin.length ? Math.min(...engSwingWin.map((c) => c.low)) : engC2.low;
-  if (
-    engIsToday &&
-    prevBody > 0 &&
-    strongBody &&
-    engC1.close < engC1.open &&
-    engC2.close > engC2.open &&
-    engC2.open <= engC1.close * 1.001 &&
-    engC2.close >= engC1.open &&
-    engulfRatio >= 0.80 &&
-    engulfRatio <= 1.20
-  ) {
-    const sl = Math.min(engC1.low, engC2.low) * 0.999;
-    const risk = engC2.close - sl;
-    const t1 = engPrevHigh > engC2.close && (engPrevHigh - engC2.close) >= 1.2 * risk ? engPrevHigh : engC2.close + 2 * risk;
-    add('BULLISH_ENGULFING', 'Perfect Bullish Engulfing (80–120%)', 'BULLISH', 'Candlestick', `Closed green candle engulfed ${(engulfRatio * 100).toFixed(0)}% of prior red candle`, engTime, engCandles, { entry: engC2.close, sl, target1: t1 });
-  }
-  if (
-    engIsToday &&
-    prevBody > 0 &&
-    strongBody &&
-    engC1.close > engC1.open &&
-    engC2.close < engC2.open &&
-    engC2.open >= engC1.close * 0.999 &&
-    engC2.close <= engC1.open &&
-    engulfRatio >= 0.80 &&
-    engulfRatio <= 1.20
-  ) {
-    const sl = Math.max(engC1.high, engC2.high) * 1.001;
-    const risk = sl - engC2.close;
-    const t1 = engPrevLow < engC2.close && (engC2.close - engPrevLow) >= 1.2 * risk ? engPrevLow : engC2.close - 2 * risk;
-    add('BEARISH_ENGULFING', 'Perfect Bearish Engulfing (80–120%)', 'BEARISH', 'Candlestick', `Closed red candle engulfed ${(engulfRatio * 100).toFixed(0)}% of prior green candle`, engTime, engCandles, { entry: engC2.close, sl, target1: t1 });
+  for (const offset of [0, 1]) {
+    const idx2 = engCandles.length - 1 - offset;
+    const idx1 = idx2 - 1;
+    if (idx1 < 1) continue;
+    const c2 = engCandles[idx2];
+    const c1 = engCandles[idx1];
+    const cIsToday = !lastIst || istDateOf(c2.timestamp) === lastIst;
+    const c1Body = Math.abs(c1.close - c1.open);
+    const c2Body = Math.abs(c2.close - c2.open);
+    const c2Range = Math.max(0.0001, c2.high - c2.low);
+    const ratio = c1Body > 0 ? c2Body / c1Body : 0;
+    const strong = c2Body / c2Range >= 0.45;
+    const cTime = formatCandleIstSafe(c2.timestamp);
+    const subCandles = engCandles.slice(0, idx2 + 1);
+    if (
+      !detected.some((d) => d.code === 'BULLISH_ENGULFING') &&
+      cIsToday &&
+      c1Body > 0 &&
+      strong &&
+      c1.close < c1.open &&
+      c2.close > c2.open &&
+      c2.open <= c1.close * 1.002 &&
+      c2.close >= c1.open &&
+      ratio >= 0.90 &&
+      ratio <= 3.5
+    ) {
+      const sl = Math.min(c1.low, c2.low) * 0.999;
+      const risk = c2.close - sl;
+      const t1 = engPrevHigh > c2.close && (engPrevHigh - c2.close) >= 1.2 * risk ? engPrevHigh : c2.close + 2 * risk;
+      add('BULLISH_ENGULFING', 'Perfect Bullish Engulfing', 'BULLISH', 'Candlestick', `Closed green candle engulfed ${(ratio * 100).toFixed(0)}% of prior red candle`, cTime, subCandles, { entry: c2.close, sl, target1: t1 });
+    }
+    if (
+      !detected.some((d) => d.code === 'BEARISH_ENGULFING') &&
+      cIsToday &&
+      c1Body > 0 &&
+      strong &&
+      c1.close > c1.open &&
+      c2.close < c2.open &&
+      c2.open >= c1.close * 0.998 &&
+      c2.close <= c1.open &&
+      ratio >= 0.90 &&
+      ratio <= 3.5
+    ) {
+      const sl = Math.max(c1.high, c2.high) * 1.001;
+      const risk = sl - c2.close;
+      const t1 = engPrevLow < c2.close && (c2.close - engPrevLow) >= 1.2 * risk ? engPrevLow : c2.close - 2 * risk;
+      add('BEARISH_ENGULFING', 'Perfect Bearish Engulfing', 'BEARISH', 'Candlestick', `Closed red candle engulfed ${(ratio * 100).toFixed(0)}% of prior green candle`, cTime, subCandles, { entry: c2.close, sl, target1: t1 });
+    }
   }
 
   // 2. Fair Value Gap (Gap / Imbalance)
