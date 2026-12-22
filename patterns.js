@@ -129,10 +129,27 @@ export function detectAllPatterns(candles, liveLtp = null) {
 
   const candleTime = formatCandleIstSafe(last.timestamp);
 
-  const add = (code, label, bias, category, detail, customTime = null, planCandles = null) => {
+  const makePlan = (bias, custom = null, planCandles = null) => {
+    const f2 = (x) => Math.round(x * 100) / 100;
+    const cList = planCandles || candles;
+    if (custom && Number.isFinite(custom.entry) && Number.isFinite(custom.sl) && custom.entry > 0 && custom.sl > 0) {
+      const entry = f2(custom.entry);
+      const sl = f2(custom.sl);
+      const risk = bias === 'BULLISH' ? entry - sl : sl - entry;
+      if (risk > 0) {
+        const t1 = Number.isFinite(custom.target1) ? f2(custom.target1) : f2(bias === 'BULLISH' ? entry + 2 * risk : entry - 2 * risk);
+        const t2 = Number.isFinite(custom.target2) ? f2(custom.target2) : f2(bias === 'BULLISH' ? Math.max(entry + 3 * risk, t1 + risk) : Math.min(entry - 3 * risk, t1 - risk));
+        const rr = Math.round((Math.abs(t1 - entry) / risk) * 100) / 100;
+        return { entry, sl, target1: t1, target2: t2, rr };
+      }
+    }
+    return buildTradePlan(cList, bias);
+  };
+
+  const add = (code, label, bias, category, detail, customTime = null, planCandles = null, customPlan = null) => {
     if (!detected.some((d) => d.code === code)) {
       const cTime = customTime || candleTime;
-      const plan = bias === 'BULLISH' || bias === 'BEARISH' ? buildTradePlan(planCandles || candles, bias) : null;
+      const plan = bias === 'BULLISH' || bias === 'BEARISH' ? makePlan(bias, customPlan, planCandles) : null;
       const planText = plan
         ? ` | 🎯 Entry ₹${plan.entry} | SL ₹${plan.sl} | T1 ₹${plan.target1} | T2 ₹${plan.target2} (RR 1:${plan.rr})`
         : '';
@@ -156,6 +173,9 @@ export function detectAllPatterns(candles, liveLtp = null) {
   const engulfRatio = prevBody > 0 ? lastBody / prevBody : 0;
   const strongBody = lastBody / lastRange >= 0.45;
   const engCandles = n >= 13 ? candles.slice(0, n - 1) : candles;
+  const engSwingWin = engCandles.slice(Math.max(0, engCandles.length - 20));
+  const engPrevHigh = engSwingWin.length ? Math.max(...engSwingWin.map((c) => c.high)) : engC2.high;
+  const engPrevLow = engSwingWin.length ? Math.min(...engSwingWin.map((c) => c.low)) : engC2.low;
   if (
     engIsToday &&
     prevBody > 0 &&
@@ -167,7 +187,10 @@ export function detectAllPatterns(candles, liveLtp = null) {
     engulfRatio >= 0.80 &&
     engulfRatio <= 1.20
   ) {
-    add('BULLISH_ENGULFING', 'Perfect Bullish Engulfing (80–120%)', 'BULLISH', 'Candlestick', `Closed green candle engulfed ${(engulfRatio * 100).toFixed(0)}% of prior red candle`, engTime, engCandles);
+    const sl = Math.min(engC1.low, engC2.low) * 0.999;
+    const risk = engC2.close - sl;
+    const t1 = engPrevHigh > engC2.close && (engPrevHigh - engC2.close) >= 1.2 * risk ? engPrevHigh : engC2.close + 2 * risk;
+    add('BULLISH_ENGULFING', 'Perfect Bullish Engulfing (80–120%)', 'BULLISH', 'Candlestick', `Closed green candle engulfed ${(engulfRatio * 100).toFixed(0)}% of prior red candle`, engTime, engCandles, { entry: engC2.close, sl, target1: t1 });
   }
   if (
     engIsToday &&
@@ -180,7 +203,10 @@ export function detectAllPatterns(candles, liveLtp = null) {
     engulfRatio >= 0.80 &&
     engulfRatio <= 1.20
   ) {
-    add('BEARISH_ENGULFING', 'Perfect Bearish Engulfing (80–120%)', 'BEARISH', 'Candlestick', `Closed red candle engulfed ${(engulfRatio * 100).toFixed(0)}% of prior green candle`, engTime, engCandles);
+    const sl = Math.max(engC1.high, engC2.high) * 1.001;
+    const risk = sl - engC2.close;
+    const t1 = engPrevLow < engC2.close && (engC2.close - engPrevLow) >= 1.2 * risk ? engPrevLow : engC2.close - 2 * risk;
+    add('BEARISH_ENGULFING', 'Perfect Bearish Engulfing (80–120%)', 'BEARISH', 'Candlestick', `Closed red candle engulfed ${(engulfRatio * 100).toFixed(0)}% of prior green candle`, engTime, engCandles, { entry: engC2.close, sl, target1: t1 });
   }
 
   // 2. Fair Value Gap (Gap / Imbalance)
@@ -367,9 +393,26 @@ export function detectAllPatterns(candles, liveLtp = null) {
   } else if (!isDoji && b / r > 0.1 && b / r <= 0.35 && uw >= b * 0.5 && lw >= b * 0.5) {
     add('SPINNING_TOP', 'Spinning Top', 'NEUTRAL', 'Candlestick', 'Small body with wicks both sides');
   }
-  if (r >= 1.5 * avgRange(last10)) {
-    if (last.close > last.open && b / r >= 0.8) add('BULLISH_MARUBOZU', 'Bullish Marubozu', 'BULLISH', 'Candlestick', 'Full-body green expansion candle (institutional interest)');
-    if (last.close < last.open && b / r >= 0.8) add('BEARISH_MARUBOZU', 'Bearish Marubozu', 'BEARISH', 'Candlestick', 'Full-body red expansion candle');
+  // Bullish & Bearish Marubozu on latest CLOSED candle (entry at close, SL at candle low/high)
+  {
+    const mBody = Math.abs(engC2.close - engC2.open);
+    const mRange = Math.max(0.0001, engC2.high - engC2.low);
+    const mPrev10 = engCandles.slice(-11, -1);
+    const mAvgR = mPrev10.length ? mPrev10.reduce((s, c) => s + (c.high - c.low), 0) / mPrev10.length : mRange;
+    if (engIsToday && mRange >= 1.35 * mAvgR && mBody / mRange >= 0.80) {
+      if (engC2.close > engC2.open) {
+        const sl = engC2.low * 0.999;
+        const risk = engC2.close - sl;
+        const t1 = engPrevHigh > engC2.close && (engPrevHigh - engC2.close) >= 1.5 * risk ? engPrevHigh : engC2.close + 2 * risk;
+        add('BULLISH_MARUBOZU', 'Bullish Marubozu', 'BULLISH', 'Candlestick', 'Full-body green expansion candle (SL below Marubozu low)', engTime, engCandles, { entry: engC2.close, sl, target1: t1 });
+      }
+      if (engC2.close < engC2.open) {
+        const sl = engC2.high * 1.001;
+        const risk = sl - engC2.close;
+        const t1 = engPrevLow < engC2.close && (engC2.close - engPrevLow) >= 1.5 * risk ? engPrevLow : engC2.close - 2 * risk;
+        add('BEARISH_MARUBOZU', 'Bearish Marubozu', 'BEARISH', 'Candlestick', 'Full-body red expansion candle (SL above Marubozu high)', engTime, engCandles, { entry: engC2.close, sl, target1: t1 });
+      }
+    }
   }
   // Pin bar (wick >= 2x body) at extremes — direction by location
   if (!isDoji && nearLows && lw >= 2 * b && lw >= 0.6 * r) add('PIN_BAR_BULL', 'Pin Bar (Bullish)', 'BULLISH', 'Price Action', 'Lower pin rejection at support/lows');
@@ -510,30 +553,61 @@ export function detectAllPatterns(candles, liveLtp = null) {
     if (upTrend && last.close < lLast && last.close < last.open) add('CHOCH_BEAR', 'Change of Character ↓ (CHoCH)', 'BEARISH', 'Price Action', 'Uptrend broken: close below last swing low');
   }
 
-  // ICT Inversion FVG (IFVG) & Breaker block reversal
-  if (prev2) {
-    const ifvgBullGapLow = prev2.high;
-    const ifvgBullGapHigh = prev.low;
-    const ifvgBearGapHigh = prev2.low;
-    const ifvgBearGapLow = prev.high;
-    if (ifvgBullGapHigh > ifvgBullGapLow && last.close < ifvgBullGapLow && last.close < last.open) {
-      add('INVERSION_FVG_BEAR', 'Inversion FVG ↓ (ICT)', 'BEARISH', 'Price Action', `Closed below bullish FVG ${ifvgBullGapLow.toFixed(2)}–${ifvgBullGapHigh.toFixed(2)} (inverted)`);
+  // ICT "One Setup for Life": Stop Hunt + Inversion FVG (IFVG) & Breaker Block reversal on closed candle (1:2 RR)
+  {
+    const engRecent = engCandles.slice(-30);
+    const engSwings = findSwings(engRecent, 2);
+    const stopHuntWin = engRecent.slice(-10);
+    const stopHuntHi = stopHuntWin.length ? Math.max(...stopHuntWin.map((c) => c.high)) : engC2.high;
+    const stopHuntLo = stopHuntWin.length ? Math.min(...stopHuntWin.map((c) => c.low)) : engC2.low;
+
+    // 1st Confirmation: Inversion FVG (candle closes beyond prior opposite FVG, entry on next candle open = engC2.close)
+    if (engIsToday && engRecent.length >= 6) {
+      for (let k = engRecent.length - 2; k >= 3; k--) {
+        const cA = engRecent[k - 2];
+        const cC = engRecent[k];
+        // Prior Bullish FVG (cC.low > cA.high) inverted bearish when engC2 closes below cA.high
+        if (cC.low > cA.high && engC2.close < cA.high && engC1.close >= cA.high && engC2.close < engC2.open) {
+          const sl = Math.max(stopHuntHi, cC.low, engC2.high) * 1.001;
+          const risk = sl - engC2.close;
+          add('INVERSION_FVG_BEAR', 'Inversion FVG ↓ (ICT)', 'BEARISH', 'Price Action', `Stop Hunt + closed below IFVG ${cA.high.toFixed(2)}–${cC.low.toFixed(2)} (1:2 RR)`, engTime, engCandles, { entry: engC2.close, sl, target1: engC2.close - 2 * risk, target2: engC2.close - 3 * risk });
+          break;
+        }
+        // Prior Bearish FVG (cC.high < cA.low) inverted bullish when engC2 closes above cA.low
+        if (cC.high < cA.low && engC2.close > cA.low && engC1.close <= cA.low && engC2.close > engC2.open) {
+          const sl = Math.min(stopHuntLo, cC.high, engC2.low) * 0.999;
+          const risk = engC2.close - sl;
+          add('INVERSION_FVG_BULL', 'Inversion FVG ↑ (ICT)', 'BULLISH', 'Price Action', `Stop Hunt + closed above IFVG ${cC.high.toFixed(2)}–${cA.low.toFixed(2)} (1:2 RR)`, engTime, engCandles, { entry: engC2.close, sl, target1: engC2.close + 2 * risk, target2: engC2.close + 3 * risk });
+          break;
+        }
+      }
     }
-    if (ifvgBearGapHigh > ifvgBearGapLow && last.close > ifvgBearGapHigh && last.close > last.open) {
-      add('INVERSION_FVG_BULL', 'Inversion FVG ↑ (ICT)', 'BULLISH', 'Price Action', `Closed above bearish FVG ${ifvgBearGapLow.toFixed(2)}–${ifvgBearGapHigh.toFixed(2)} (inverted)`);
+
+    // 2nd Confirmation: Breaker Block (Stop Hunt above swing high / below swing low + close beyond breaker level)
+    if (engIsToday && engSwings.highs.length >= 1) {
+      const priorHighs = engSwings.highs.filter((s) => s.index < engRecent.length - 3);
+      if (priorHighs.length) {
+        const lvl = priorHighs[priorHighs.length - 1].price;
+        const sweptAbove = engRecent.slice(-8, -1).some((c) => c.high > lvl);
+        if (sweptAbove && engC2.close < lvl && engC1.close >= lvl * 0.998 && engC2.close < engC2.open) {
+          const sl = Math.max(stopHuntHi, engC2.high) * 1.001;
+          const risk = sl - engC2.close;
+          add('BREAKER_BEAR', 'Breaker Block Reversal ↓', 'BEARISH', 'Price Action', `Stop Hunt above ${lvl.toFixed(2)} + closed below Breaker (1:2 RR)`, engTime, engCandles, { entry: engC2.close, sl, target1: engC2.close - 2 * risk, target2: engC2.close - 3 * risk });
+        }
+      }
     }
-  }
-  if (highs.length >= 1) {
-    const lvl = highs[highs.length - 1].price;
-    const brokeEarlier = recent.slice(-8, -1).some((c) => c.close > lvl);
-    const engulfBear = detected.some((d) => d.code === 'BEARISH_ENGULFING');
-    if (brokeEarlier && engulfBear && last.close < lvl) add('BREAKER_BEAR', 'Breaker Block Reversal ↓', 'BEARISH', 'Price Action', `Failed breakout above ${lvl.toFixed(2)} + bearish engulfing (breaker)`);
-  }
-  if (lows.length >= 1) {
-    const lvl = lows[lows.length - 1].price;
-    const brokeEarlier = recent.slice(-8, -1).some((c) => c.close < lvl);
-    const engulfBull = detected.some((d) => d.code === 'BULLISH_ENGULFING');
-    if (brokeEarlier && engulfBull && last.close > lvl) add('BREAKER_BULL', 'Breaker Block Reversal ↑', 'BULLISH', 'Price Action', `Failed breakdown below ${lvl.toFixed(2)} + bullish engulfing (breaker)`);
+    if (engIsToday && engSwings.lows.length >= 1) {
+      const priorLows = engSwings.lows.filter((s) => s.index < engRecent.length - 3);
+      if (priorLows.length) {
+        const lvl = priorLows[priorLows.length - 1].price;
+        const sweptBelow = engRecent.slice(-8, -1).some((c) => c.low < lvl);
+        if (sweptBelow && engC2.close > lvl && engC1.close <= lvl * 1.002 && engC2.close > engC2.open) {
+          const sl = Math.min(stopHuntLo, engC2.low) * 0.999;
+          const risk = engC2.close - sl;
+          add('BREAKER_BULL', 'Breaker Block Reversal ↑', 'BULLISH', 'Price Action', `Stop Hunt below ${lvl.toFixed(2)} + closed above Breaker (1:2 RR)`, engTime, engCandles, { entry: engC2.close, sl, target1: engC2.close + 2 * risk, target2: engC2.close + 3 * risk });
+        }
+      }
+    }
   }
 
   // Fib 61.8% confluence reversal on the recent leg
@@ -563,27 +637,32 @@ export function detectAllPatterns(candles, liveLtp = null) {
     }
   }
 
-  // Demand / Supply zone retest (rally-base-rally / drop-base-drop style bases)
+  // Demand / Supply zone retest (rally-base-rally / drop-base-drop style bases) on closed candle
   {
-    const scanFrom = Math.max(0, recent.length - 18);
-    for (let end = recent.length - 3; end >= Math.max(scanFrom, 6); end--) {
+    const engRecent = engCandles.slice(-30);
+    const scanFrom = Math.max(0, engRecent.length - 20);
+    for (let end = engRecent.length - 3; end >= Math.max(scanFrom, 6); end--) {
       for (const len of [3, 4, 5]) {
         const start = end - len + 1;
         if (start < 5) continue;
-        const base = recent.slice(start, end + 1);
+        const base = engRecent.slice(start, end + 1);
         const bHi = Math.max(...base.map((c) => c.high));
         const bLo = Math.min(...base.map((c) => c.low));
-        if (bLo <= 0 || ((bHi - bLo) / bLo) * 100 > 0.5) continue;
-        const prevClose5 = recent[start - 5]?.close;
+        if (bLo <= 0 || ((bHi - bLo) / bLo) * 100 > 0.65) continue;
+        const prevClose5 = engRecent[start - 5]?.close;
         const baseClose = base[base.length - 1].close;
         const impulseIntoBase = prevClose5 ? ((baseClose - prevClose5) / prevClose5) * 100 : 0;
         const engulfBullNow = detected.some((d) => d.code === 'BULLISH_ENGULFING');
         const engulfBearNow = detected.some((d) => d.code === 'BEARISH_ENGULFING');
-        if (impulseIntoBase < -0.5 && last.low <= bHi * 1.002 && last.low >= bLo * 0.998 && last.close > last.open && (engulfBullNow || last.close > bHi)) {
-          add('DEMAND_ZONE_RETEST', 'Demand Zone Retest ↑ (RBR/DBR)', 'BULLISH', 'Price Action', `Price returned to demand base ${bLo.toFixed(2)}–${bHi.toFixed(2)} and bounced`);
+        if (engIsToday && impulseIntoBase < -0.5 && engC2.low <= bHi * 1.002 && engC2.low >= bLo * 0.996 && engC2.close > engC2.open && (engulfBullNow || engC2.close > bHi)) {
+          const sl = Math.min(bLo, engC2.low) * 0.999;
+          const risk = engC2.close - sl;
+          add('DEMAND_ZONE_RETEST', 'Demand Zone Retest ↑ (RBR/DBR)', 'BULLISH', 'Price Action', `Returned to Demand Zone ${bLo.toFixed(2)}–${bHi.toFixed(2)} & bounced`, engTime, engCandles, { entry: engC2.close, sl, target1: engC2.close + 2 * risk, target2: engC2.close + 3 * risk });
         }
-        if (impulseIntoBase > 0.5 && last.high >= bLo * 0.998 && last.high <= bHi * 1.002 && last.close < last.open && (engulfBearNow || last.close < bLo)) {
-          add('SUPPLY_ZONE_RETEST', 'Supply Zone Retest ↓ (RBD/DBD)', 'BEARISH', 'Price Action', `Price returned to supply base ${bLo.toFixed(2)}–${bHi.toFixed(2)} and rejected`);
+        if (engIsToday && impulseIntoBase > 0.5 && engC2.high >= bLo * 0.998 && engC2.high <= bHi * 1.004 && engC2.close < engC2.open && (engulfBearNow || engC2.close < bLo)) {
+          const sl = Math.max(bHi, engC2.high) * 1.001;
+          const risk = sl - engC2.close;
+          add('SUPPLY_ZONE_RETEST', 'Supply Zone Retest ↓ (RBD/DBD)', 'BEARISH', 'Price Action', `Returned to Supply Zone ${bLo.toFixed(2)}–${bHi.toFixed(2)} & rejected`, engTime, engCandles, { entry: engC2.close, sl, target1: engC2.close - 2 * risk, target2: engC2.close - 3 * risk });
         }
       }
       if (detected.some((d) => d.code === 'DEMAND_ZONE_RETEST' || d.code === 'SUPPLY_ZONE_RETEST')) break;
@@ -782,15 +861,21 @@ export function detectAllPatterns(candles, liveLtp = null) {
       add('FRESH_OB_BEAR', 'Fresh Bearish OB Formed', 'BEARISH', 'Price Action', `Displacement red off last green candle zone ${prev.low.toFixed(2)}–${prev.high.toFixed(2)} (supply OB)`);
     }
   }
-  // Engulfing exactly at key swing support / resistance
+  // Engulfing exactly at key swing support / resistance (on closed candle)
   {
-    const swingLo = lows.length ? Math.min(...recent.map((c) => c.low)) : lo10;
-    const swingHi = highs.length ? Math.max(...recent.map((c) => c.high)) : hi10;
-    if (detected.some((d) => d.code === 'BULLISH_ENGULFING') && last.low <= swingLo * 1.003) {
-      add('ENGULF_AT_SUPPORT_BULL', 'Engulfing at Support ↑', 'BULLISH', 'Candlestick', `Bullish engulfing right at swing support ${swingLo.toFixed(2)}`);
+    const swingLo = Math.min(...engCandles.slice(-25).map((c) => c.low));
+    const swingHi = Math.max(...engCandles.slice(-25).map((c) => c.high));
+    if (detected.some((d) => d.code === 'BULLISH_ENGULFING') && Math.min(engC1.low, engC2.low) <= swingLo * 1.004) {
+      const sl = Math.min(swingLo, engC1.low, engC2.low) * 0.999;
+      const risk = engC2.close - sl;
+      const t1 = swingHi > engC2.close && (swingHi - engC2.close) >= 1.5 * risk ? swingHi : engC2.close + 2 * risk;
+      add('ENGULF_AT_SUPPORT_BULL', 'Engulfing at Support ↑', 'BULLISH', 'Candlestick', `Bullish engulfing right at key support ${swingLo.toFixed(2)}`, engTime, engCandles, { entry: engC2.close, sl, target1: t1 });
     }
-    if (detected.some((d) => d.code === 'BEARISH_ENGULFING') && last.high >= swingHi * 0.997) {
-      add('ENGULF_AT_RESISTANCE_BEAR', 'Engulfing at Resistance ↓', 'BEARISH', 'Candlestick', `Bearish engulfing right at swing resistance ${swingHi.toFixed(2)}`);
+    if (detected.some((d) => d.code === 'BEARISH_ENGULFING') && Math.max(engC1.high, engC2.high) >= swingHi * 0.996) {
+      const sl = Math.max(swingHi, engC1.high, engC2.high) * 1.001;
+      const risk = sl - engC2.close;
+      const t1 = swingLo < engC2.close && (engC2.close - swingLo) >= 1.5 * risk ? swingLo : engC2.close - 2 * risk;
+      add('ENGULF_AT_RESISTANCE_BEAR', 'Engulfing at Resistance ↓', 'BEARISH', 'Candlestick', `Bearish engulfing right at key resistance ${swingHi.toFixed(2)}`, engTime, engCandles, { entry: engC2.close, sl, target1: t1 });
     }
   }
   // Fresh supply sell combo: momentum shift (CHoCH/breaker) + supply-zone rejection
@@ -806,13 +891,21 @@ export function detectAllPatterns(candles, liveLtp = null) {
       add('FRESH_DEMAND_BUY', 'Fresh Demand — Buy Setup ↑', 'BULLISH', 'SMC Checklist', 'Momentum shift + retrace into fresh demand OB + bullish rejection (buy on confirmation)');
     }
   }
-  // Only keep OTE Zone Entry + Perfect (80-120%) Bullish/Bearish Engulfing enabled,
+  // Only keep the 7 requested setups enabled (Engulfing, Engulfing at S/R, Marubozu, ICT IFVG, Breaker, Demand/Supply Zone),
   // and filter out setups whose Stop Loss has already been broken by live LTP.
   const ENABLED_PATTERNS = new Set([
     'BULLISH_ENGULFING',
     'BEARISH_ENGULFING',
-    'OTE_ENTRY_BULL',
-    'OTE_ENTRY_BEAR'
+    'ENGULF_AT_SUPPORT_BULL',
+    'ENGULF_AT_RESISTANCE_BEAR',
+    'BULLISH_MARUBOZU',
+    'BEARISH_MARUBOZU',
+    'INVERSION_FVG_BULL',
+    'INVERSION_FVG_BEAR',
+    'BREAKER_BULL',
+    'BREAKER_BEAR',
+    'DEMAND_ZONE_RETEST',
+    'SUPPLY_ZONE_RETEST'
   ]);
   const ltp = Number(liveLtp);
   return detected.filter((d) => {
